@@ -2,11 +2,17 @@
 
 ## Run on this computer (web)
 
-1. Build once after code changes: `flutter build web --release --no-wasm-dry-run`
+1. Build once after code changes: `flutter build web --release -O1 --no-wasm-dry-run` (-O1: the default -O4 build throws an error at start-up with Supabase)
 2. Double-click `start_dhan.bat`, or run `python tool/dhan_server.py`, then open http://localhost:8080
 
-Business data is saved in `data/dhan_data.json`, with daily copies in `data/backups/`.
-The `data/` folder is **not** in git: back it up yourself (e.g. copy it to a USB drive).
+**Data is kept in Supabase** (project `wktbkmzxbyzvgmpbrzzz`). The app opens with a sign-in
+screen; only signed-in users can read their own data (row level security). Set up the tables
+once with `supabase/migrations/20261223000000_dhan_store.sql`. Users are added in the Supabase
+dashboard (Authentication -> Users); public sign-up is switched off.
+
+On the first sign-in, the data from `data/dhan_data.json` on this computer is copied to Supabase.
+That file then stays as an old backup. To keep data only on this computer instead, build with
+`--dart-define=SUPABASE_ANON_KEY=`.
 
 
 An **offline-first Flutter Android application** for managing paddy (`dhan`) trading, godown stock, buying from farmers/suppliers, loading/dispatch to rice mills/buyers, customer khata/ledgers, payments, and daily average analytics.

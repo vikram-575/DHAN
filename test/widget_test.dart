@@ -40,7 +40,7 @@ void main() {
       });
     });
 
-    await tester.pumpWidget(DhanManagerApp(controller: controller));
+    await tester.pumpWidget(DhanManagerApp(controller: controller, requireSignIn: false));
     await tester.pumpAndSettle();
 
     expect(find.text('Dhan Manager'), findsOneWidget);

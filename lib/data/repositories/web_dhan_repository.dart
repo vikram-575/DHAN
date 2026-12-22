@@ -1,8 +1,3 @@
-import 'dart:convert';
-import 'dart:js_interop';
-
-import 'package:web/web.dart' as web;
-
 import '../../domain/models/app_settings.dart';
 import '../../domain/models/labour.dart';
 import '../../domain/models/paddy_transaction.dart';
@@ -10,10 +5,19 @@ import '../../domain/models/paddy_variety.dart';
 import '../../domain/models/party.dart';
 import '../../domain/models/payment.dart';
 import '../../domain/models/stock_adjustment.dart';
+import '../stores/data_store.dart';
 import 'dhan_repository.dart';
 
+/// Keeps the whole data set in memory and saves it to a [DataStore]: the
+/// data file on this computer, or Supabase.
 class WebDhanRepository implements DhanRepository {
-  static const String _storageKey = 'dhan_manager_db_v1';
+  WebDhanRepository({required this.store, this.importFrom});
+
+  final DataStore store;
+
+  /// When [store] is still empty (first Supabase sign-in), data is copied
+  /// once from here (the data file on this computer) if it has any.
+  final DataStore? importFrom;
 
   final List<Party> _parties = [];
   final List<PaddyVariety> _varieties = [];
@@ -25,64 +29,53 @@ class WebDhanRepository implements DhanRepository {
   final List<LabourPayment> _labourPayments = [];
   AppSettings _settings = const AppSettings();
   int _nextId = 1;
-  /// Data lives in a file on this computer, kept by tool/dhan_server.py.
-  static const String _apiUrl = '/api/data';
   Future<void> _saving = Future<void>.value();
   Future<void>? _syncing;
 
-  /// Revision of the data file this device last loaded or saved.
-  String? _rev;
+  /// Revision of the data this device last loaded or saved.
+  String _rev = '';
   bool _hydrated = false;
+  String? _scope;
 
-  /// Before every read or change, pick up what other devices (phone, other PC)
-  /// saved, so this device always works on the latest data.
+  /// Before every read or change, pick up what other devices saved, so this
+  /// device always works on the latest data.
   Future<void> _ensureLoaded() => _syncing ??= _sync().whenComplete(() => _syncing = null);
 
   Future<void> _sync() async {
     await _saving.catchError((_) {});
-    final web.Response res;
-    try {
-      res = await web.window.fetch(_apiUrl.toJS, web.RequestInit(cache: 'no-store')).toDart;
-    } catch (_) {
-      throw StateError(_serverMissing);
+    if (_scope != store.scope) {
+      // Different person signed in on this device: start from their data only.
+      _scope = store.scope;
+      _hydrated = false;
+      _rev = '';
+      _hydrateFromPayload(const {});
     }
-    if (res.status == 401) throw StateError(_pinNeeded);
-    if (res.status == 200) {
-      final rev = res.headers.get('X-Dhan-Rev') ?? '';
-      if (_hydrated && rev == _rev) return; // nothing new
-      final decoded = jsonDecode((await res.text().toDart).toDart);
-      if (decoded is! Map<String, Object?>) throw StateError('Data file is damaged.');
-      _hydrateFromPayload(decoded);
-      _rev = rev;
+    final snap = await store.read();
+    if (snap != null) {
+      if (_hydrated && snap.rev == _rev) return; // nothing new
+      _hydrateFromPayload(snap.data);
+      _rev = snap.rev;
       _hydrated = true;
       return;
     }
-    if (res.status != 404) throw StateError(_serverMissing);
-    if (_hydrated) return; // file removed while running: keep what we have
+    if (_hydrated) return;
+
+    // Nothing saved yet: copy over existing data (e.g. from this computer), or start fresh.
+    StoreSnapshot? old;
+    try {
+      old = await importFrom?.read();
+    } catch (_) {
+      old = null;
+    }
+    if (old != null && old.data.isNotEmpty) {
+      _hydrateFromPayload(old.data);
+    } else {
+      _seedDefaultVarieties();
+    }
     _rev = '';
     _hydrated = true;
-
-    // No data file yet: move over anything saved earlier in this browser.
-    final old = web.window.localStorage.getItem(_storageKey);
-    var migrated = false;
-    if (old != null && old.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(old);
-        if (decoded is Map<String, Object?>) {
-          _hydrateFromPayload(decoded);
-          migrated = true;
-        }
-      } catch (_) {}
-    }
-    if (!migrated) _seedDefaultVarieties();
     await _persist();
-    if (migrated) web.window.localStorage.removeItem(_storageKey);
   }
-
-  static const String _serverMissing =
-      'Cannot reach the Dhan Manager data server. Start it with start_dhan.bat '
-      '(or: python tool/dhan_server.py) and open http://localhost:8080';
-  static const String _pinNeeded = 'PIN needed. Reload the page and enter the Dhan Manager PIN.';
 
   void _seedDefaultVarieties() {
     final defaults = [
@@ -165,34 +158,18 @@ class WebDhanRepository implements DhanRepository {
     _nextId = maxId + 1;
   }
 
-  /// Saves the whole data set to the file on this computer. Saves run one
-  /// after another so an older copy never overwrites a newer one.
+  /// Saves the whole data set. Saves run one after another so an older copy
+  /// never overwrites a newer one.
   Future<void> _persist() {
-    final body = jsonEncode(_buildExportPayload());
+    final payload = _buildExportPayload();
     final next = _saving.catchError((_) {}).then((_) async {
-      final res = await web.window
-          .fetch(
-            _apiUrl.toJS,
-            web.RequestInit(
-              method: 'PUT',
-              body: body.toJS,
-              headers: {'Content-Type': 'application/json', 'X-Dhan-Rev': _rev ?? ''}.jsify()! as web.HeadersInit,
-            ),
-          )
-          .toDart;
-      if (res.status == 409) {
+      try {
+        _rev = await store.write(payload, _rev);
+      } on StoreConflict {
         // Another device saved first. Drop this change; next action reloads the latest data.
         _hydrated = false;
-        throw StateError(
-          'Another device saved at the same moment, so this entry was NOT saved. '
-          'Please check the latest data and save it again.',
-        );
+        rethrow;
       }
-      if (res.status == 401) throw StateError(_pinNeeded);
-      if (res.status != 200) {
-        throw StateError('Could not save data to this computer (error ${res.status}).');
-      }
-      _rev = res.headers.get('X-Dhan-Rev') ?? _rev;
     });
     _saving = next;
     return next;

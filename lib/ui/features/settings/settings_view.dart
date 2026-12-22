@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../config/cloud_config.dart';
 
 import '../../../data/services/export_service.dart';
 import '../../../domain/models/app_settings.dart';
@@ -271,6 +274,40 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Card(
+                child: ListTile(
+                  leading: Icon(
+                    CloudConfig.enabled ? Icons.cloud_done_outlined : Icons.computer_outlined,
+                    color: AppColors.primary,
+                  ),
+                  title: Text(
+                    CloudConfig.enabled ? 'Data saved in Supabase cloud' : 'Data saved on this computer',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    CloudConfig.enabled
+                        ? 'Signed in as ${(Supabase.instance.client.auth.currentUser?.email ?? '-').replaceAll('@gmail.com', '')}'
+                        : 'data/dhan_data.json in the DHAN folder',
+                  ),
+                  trailing: CloudConfig.enabled
+                      ? TextButton(
+                          onPressed: () async {
+                            final ok = await showConfirmDialog(
+                              context,
+                              title: 'Sign out?',
+                              message: 'Your data stays safe in Supabase. Sign in again to open it.',
+                              confirmLabel: 'Sign Out',
+                            );
+                            if (!ok) return;
+                            await Supabase.instance.client.auth.signOut();
+                            if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+                          },
+                          child: const Text('Sign Out'),
+                        )
+                      : null,
                 ),
               ),
               const SizedBox(height: 14),

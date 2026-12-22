@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'config/cloud_config.dart';
 import 'ui/core/theme/app_theme.dart';
 import 'ui/features/app_controller.dart';
+import 'ui/features/auth/sign_in_view.dart';
 import 'ui/features/shell/app_shell.dart';
 
 /// Shows save/load problems (e.g. "another device saved first") as a red
@@ -24,8 +26,12 @@ void showAppError(Object error) {
 }
 
 class DhanManagerApp extends StatelessWidget {
-  const DhanManagerApp({super.key, required this.controller});
+  DhanManagerApp({super.key, required this.controller, bool? requireSignIn})
+      : requireSignIn = requireSignIn ?? CloudConfig.enabled;
   final AppController controller;
+
+  /// Cloud mode: show the sign-in screen first.
+  final bool requireSignIn;
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +40,7 @@ class DhanManagerApp extends StatelessWidget {
       scaffoldMessengerKey: appMessengerKey,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      home: AppShell(controller: controller),
+      home: requireSignIn ? AuthGate(controller: controller) : AppShell(controller: controller),
     );
   }
 }
