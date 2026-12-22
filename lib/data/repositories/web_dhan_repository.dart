@@ -27,28 +27,40 @@ class WebDhanRepository implements DhanRepository {
   int _nextId = 1;
   /// Data lives in a file on this computer, kept by tool/dhan_server.py.
   static const String _apiUrl = '/api/data';
-  Future<void>? _loading;
   Future<void> _saving = Future<void>.value();
+  Future<void>? _syncing;
 
-  Future<void> _ensureLoaded() => _loading ??= _load().catchError((Object e) {
-        _loading = null; // allow a retry
-        throw e;
-      });
+  /// Revision of the data file this device last loaded or saved.
+  String? _rev;
+  bool _hydrated = false;
 
-  Future<void> _load() async {
+  /// Before every read or change, pick up what other devices (phone, other PC)
+  /// saved, so this device always works on the latest data.
+  Future<void> _ensureLoaded() => _syncing ??= _sync().whenComplete(() => _syncing = null);
+
+  Future<void> _sync() async {
+    await _saving.catchError((_) {});
     final web.Response res;
     try {
       res = await web.window.fetch(_apiUrl.toJS, web.RequestInit(cache: 'no-store')).toDart;
     } catch (_) {
       throw StateError(_serverMissing);
     }
+    if (res.status == 401) throw StateError(_pinNeeded);
     if (res.status == 200) {
+      final rev = res.headers.get('X-Dhan-Rev') ?? '';
+      if (_hydrated && rev == _rev) return; // nothing new
       final decoded = jsonDecode((await res.text().toDart).toDart);
       if (decoded is! Map<String, Object?>) throw StateError('Data file is damaged.');
       _hydrateFromPayload(decoded);
+      _rev = rev;
+      _hydrated = true;
       return;
     }
     if (res.status != 404) throw StateError(_serverMissing);
+    if (_hydrated) return; // file removed while running: keep what we have
+    _rev = '';
+    _hydrated = true;
 
     // No data file yet: move over anything saved earlier in this browser.
     final old = web.window.localStorage.getItem(_storageKey);
@@ -70,6 +82,7 @@ class WebDhanRepository implements DhanRepository {
   static const String _serverMissing =
       'Cannot reach the Dhan Manager data server. Start it with start_dhan.bat '
       '(or: python tool/dhan_server.py) and open http://localhost:8080';
+  static const String _pinNeeded = 'PIN needed. Reload the page and enter the Dhan Manager PIN.';
 
   void _seedDefaultVarieties() {
     final defaults = [
@@ -163,13 +176,23 @@ class WebDhanRepository implements DhanRepository {
             web.RequestInit(
               method: 'PUT',
               body: body.toJS,
-              headers: {'Content-Type': 'application/json'}.jsify()! as web.HeadersInit,
+              headers: {'Content-Type': 'application/json', 'X-Dhan-Rev': _rev ?? ''}.jsify()! as web.HeadersInit,
             ),
           )
           .toDart;
+      if (res.status == 409) {
+        // Another device saved first. Drop this change; next action reloads the latest data.
+        _hydrated = false;
+        throw StateError(
+          'Another device saved at the same moment, so this entry was NOT saved. '
+          'Please check the latest data and save it again.',
+        );
+      }
+      if (res.status == 401) throw StateError(_pinNeeded);
       if (res.status != 200) {
         throw StateError('Could not save data to this computer (error ${res.status}).');
       }
+      _rev = res.headers.get('X-Dhan-Rev') ?? _rev;
     });
     _saving = next;
     return next;
