@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/loading_view.dart';
 import '../app_controller.dart';
 import '../dashboard/dashboard_view.dart';
 import '../labour/labour_view.dart';
@@ -45,6 +46,7 @@ class _AppShellState extends State<AppShell> {
       listenable: widget.controller,
       builder: (context, _) {
         final c = widget.controller;
+        if (c.isLoading) return const LoadingView();
         final pages = [
           DashboardView(
             controller: c,
@@ -57,9 +59,7 @@ class _AppShellState extends State<AppShell> {
           ReportsView(controller: c),
         ];
 
-        final body = c.isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : c.error != null
+        final body = c.error != null
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),

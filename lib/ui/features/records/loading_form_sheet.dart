@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
 import '../parties/party_dialogs.dart';
+import '../parties/party_search_field.dart';
 import '../stock/stock_dialogs.dart';
 
 Future<void> showLoadingFormSheet(
@@ -84,10 +85,6 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
 
     _date = e?.date ?? DateTime.now();
     _partyId = e?.partyId ?? widget.preselectedPartyId;
-    if (_partyId == null && ctrl.parties.isNotEmpty) {
-      final buyers = ctrl.parties.where((p) => p.type != PartyType.supplier).toList();
-      _partyId = (buyers.isNotEmpty ? buyers.first : ctrl.parties.first).id;
-    }
     _varietyId = e?.varietyId ?? widget.preselectedVarietyId ?? (ctrl.varieties.isNotEmpty ? ctrl.varieties.first.id : null);
     _paymentMode = e?.paymentMode ?? 'Bank';
     _tareEditedManually = e != null;
@@ -187,6 +184,17 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
       _grossCtrl.text = _cleanNum(gross);
       if (!_tareEditedManually) _tareCtrl.text = _cleanNum(tare);
     });
+  }
+
+  Future<void> _addParty(String name) async {
+    final id = await showPartyFormDialog(
+      context,
+      widget.controller,
+      initialType: PartyType.buyer,
+      initialName: name,
+      pickExisting: true,
+    );
+    if (id != null && mounted) setState(() => _partyId = id);
   }
 
   Future<void> _save() async {
@@ -331,32 +339,23 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: parties.any((p) => p.id == _partyId) ? _partyId : null,
-                      decoration: const InputDecoration(
-                        labelText: 'Buyer / Rice Mill *',
-                        prefixIcon: Icon(Icons.factory_outlined),
-                      ),
-                      items: parties
-                          .map((p) => DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _partyId = v),
-                      validator: (v) => v == null ? 'Select buyer' : null,
+                    child: PartySearchField(
+                      parties: [
+                        ...parties.where((p) => p.type != PartyType.supplier),
+                        ...parties.where((p) => p.type == PartyType.supplier),
+                      ],
+                      selectedId: _partyId,
+                      label: 'Buyer / Rice Mill *',
+                      icon: Icons.factory_outlined,
+                      addLabel: 'Add new buyer',
+                      onChanged: (id) => setState(() => _partyId = id),
+                      onAddNew: _addParty,
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filledTonal(
                     tooltip: 'Add new buyer/mill',
-                    onPressed: () async {
-                      final newId = await showPartyFormDialog(
-                        context,
-                        widget.controller,
-                        initialType: PartyType.buyer,
-                      );
-                      if (newId != null && mounted) {
-                        setState(() => _partyId = newId);
-                      }
-                    },
+                    onPressed: () => _addParty(''),
                     icon: const Icon(Icons.person_add_alt_1_outlined),
                   ),
                 ],
@@ -366,6 +365,7 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       initialValue: varieties.any((v) => v.id == _varietyId) ? _varietyId : null,
                       decoration: const InputDecoration(
                         labelText: 'Paddy Variety *',

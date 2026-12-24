@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
 import '../parties/party_dialogs.dart';
+import '../parties/party_search_field.dart';
 import '../stock/stock_dialogs.dart';
 
 Future<void> showBuyingFormSheet(
@@ -80,10 +81,6 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
 
     _date = e?.date ?? DateTime.now();
     _partyId = e?.partyId ?? widget.preselectedPartyId;
-    if (_partyId == null && ctrl.parties.isNotEmpty) {
-      final suppliers = ctrl.parties.where((p) => p.type != PartyType.buyer).toList();
-      _partyId = (suppliers.isNotEmpty ? suppliers.first : ctrl.parties.first).id;
-    }
     _varietyId =
         e?.varietyId ?? widget.preselectedVarietyId ?? (ctrl.varieties.isNotEmpty ? ctrl.varieties.first.id : null);
     _paymentMode = e?.paymentMode ?? 'Cash';
@@ -248,6 +245,17 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
       _date = picked;
       if (_dueDate != null) _dueDate = _dueDate!.add(shift);
     });
+  }
+
+  Future<void> _addParty(String name) async {
+    final id = await showPartyFormDialog(
+      context,
+      widget.controller,
+      initialType: PartyType.supplier,
+      initialName: name,
+      pickExisting: true,
+    );
+    if (id != null && mounted) setState(() => _partyId = id);
   }
 
   Future<void> _save() async {
@@ -435,37 +443,23 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
               Row(
                 children: [
                   Expanded(
-                    child: DropdownButtonFormField<int>(
-                      initialValue: parties.any((p) => p.id == _partyId) ? _partyId : null,
-                      decoration: const InputDecoration(
-                        labelText: 'Farmer / Supplier *',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                      items: parties
-                          .map(
-                            (p) => DropdownMenuItem(
-                              value: p.id,
-                              child: Text(p.name, overflow: TextOverflow.ellipsis),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setState(() => _partyId = v),
-                      validator: (v) => v == null ? 'Select party' : null,
+                    child: PartySearchField(
+                      parties: [
+                        ...parties.where((p) => p.type != PartyType.buyer),
+                        ...parties.where((p) => p.type == PartyType.buyer),
+                      ],
+                      selectedId: _partyId,
+                      label: 'Farmer / Supplier *',
+                      icon: Icons.person_outline,
+                      addLabel: 'Add new farmer',
+                      onChanged: (id) => setState(() => _partyId = id),
+                      onAddNew: _addParty,
                     ),
                   ),
                   const SizedBox(width: 8),
                   IconButton.filledTonal(
                     tooltip: 'Add new farmer/supplier',
-                    onPressed: () async {
-                      final newId = await showPartyFormDialog(
-                        context,
-                        widget.controller,
-                        initialType: PartyType.supplier,
-                      );
-                      if (newId != null && mounted) {
-                        setState(() => _partyId = newId);
-                      }
-                    },
+                    onPressed: () => _addParty(''),
                     icon: const Icon(Icons.person_add_alt_1_outlined),
                   ),
                 ],
@@ -475,6 +469,7 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
                       initialValue: varieties.any((v) => v.id == _varietyId) ? _varietyId : null,
                       decoration: const InputDecoration(
                         labelText: 'Paddy Variety *',

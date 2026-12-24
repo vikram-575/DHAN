@@ -6,14 +6,20 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
+import 'party_search_field.dart';
 
+/// Adds or edits a farmer, buyer or mill. While a new name is typed, people
+/// already in the list are shown with their village, to avoid adding someone
+/// twice. With [pickExisting], tapping one returns that person instead.
 Future<int?> showPartyFormDialog(
   BuildContext context,
   AppController controller, {
   Party? existing,
   PartyType initialType = PartyType.supplier,
+  String initialName = '',
+  bool pickExisting = false,
 }) async {
-  final nameCtrl = TextEditingController(text: existing?.name ?? '');
+  final nameCtrl = TextEditingController(text: existing?.name ?? initialName);
   final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
   final villageCtrl = TextEditingController(text: existing?.village ?? '');
   final openingCtrl = TextEditingController(
@@ -36,6 +42,10 @@ Future<int?> showPartyFormDialog(
     ),
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) {
+        final typedName = nameCtrl.text.trim();
+        final alreadyThere = existing != null || typedName.length < 2
+            ? const <Party>[]
+            : searchParties(controller.parties, typedName);
         return Padding(
           padding: EdgeInsets.only(
             left: 20,
@@ -89,8 +99,42 @@ Future<int?> showPartyFormDialog(
                       labelText: 'Party / Farmer / Mill Name *',
                       prefixIcon: Icon(Icons.person_outline),
                     ),
+                    onChanged: existing == null ? (_) => setState(() {}) : null,
                     validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter name' : null,
                   ),
+                  if (alreadyThere.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Material(
+                      color: AppColors.primaryLight,
+                      borderRadius: BorderRadius.circular(12),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                            child: Text(
+                              pickExisting ? 'Already in your list: tap to use' : 'Already in your list',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary),
+                            ),
+                          ),
+                          for (final p in alreadyThere.take(4))
+                            PartySuggestionTile(
+                              party: p,
+                              onTap: pickExisting ? () => Navigator.pop(ctx, p.id) : null,
+                            ),
+                          if (alreadyThere.length > 4)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                              child: Text(
+                                '+ ${alreadyThere.length - 4} more',
+                                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -184,11 +228,8 @@ Future<int?> showPartyFormDialog(
     ),
   );
 
-  nameCtrl.dispose();
-  phoneCtrl.dispose();
-  villageCtrl.dispose();
-  openingCtrl.dispose();
-  notesCtrl.dispose();
+  // The text boxes are still on screen while the sheet slides shut, so their
+  // controllers are left to be cleaned up with it instead of disposed here.
   return savedId;
 }
 
