@@ -38,7 +38,7 @@ class _SignedInState extends State<_SignedIn> {
   @override
   void initState() {
     super.initState();
-    widget.controller.refresh();
+    widget.controller.refresh(showLoading: true);
   }
 
   @override

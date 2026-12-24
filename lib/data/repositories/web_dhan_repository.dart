@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../../domain/models/app_settings.dart';
 import '../../domain/models/labour.dart';
 import '../../domain/models/paddy_transaction.dart';
@@ -29,20 +31,35 @@ class WebDhanRepository implements DhanRepository {
   final List<LabourPayment> _labourPayments = [];
   AppSettings _settings = const AppSettings();
   int _nextId = 1;
-  Future<void> _saving = Future<void>.value();
-  Future<void>? _syncing;
+
+  /// 'save_id' of the loaded data: tells exactly which save it came from.
+  Object? _storedSaveId;
+  final String _deviceId = List.generate(4, (_) => Random().nextInt(1 << 30).toRadixString(36)).join();
+  int _saveCount = 0;
+
+  /// Loads and saves run one after another, never overlapping.
+  Future<void> _queue = Future<void>.value();
 
   /// Revision of the data this device last loaded or saved.
   String _rev = '';
   bool _hydrated = false;
   String? _scope;
 
-  /// Before every read or change, pick up what other devices saved, so this
-  /// device always works on the latest data.
-  Future<void> _ensureLoaded() => _syncing ??= _sync().whenComplete(() => _syncing = null);
+  /// True right after our own save: what we hold is exactly what is stored,
+  /// so the screen refresh that follows does not download it all again.
+  bool _justSaved = false;
 
+  Future<T> _locked<T>(Future<T> Function() action) {
+    final result = _queue.then((_) => action());
+    _queue = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  bool get _ready => _hydrated && _scope == store.scope;
+
+  /// Downloads the latest data.
   Future<void> _sync() async {
-    await _saving.catchError((_) {});
+    _justSaved = false;
     if (_scope != store.scope) {
       // Different person signed in on this device: start from their data only.
       _scope = store.scope;
@@ -67,15 +84,65 @@ class WebDhanRepository implements DhanRepository {
     } catch (_) {
       old = null;
     }
-    if (old != null && old.data.isNotEmpty) {
-      _hydrateFromPayload(old.data);
-    } else {
-      _seedDefaultVarieties();
-    }
-    _rev = '';
+    _hydrateFromPayload(old?.data ?? const {});
+    if (old == null || old.data.isEmpty) _seedDefaultVarieties();
+    _rev = await store.write(_buildExportPayload(), '');
     _hydrated = true;
-    await _persist();
   }
+
+  /// Applies one change and saves it in a single trip.
+  ///
+  /// [apply] works on the copy in memory. The store refuses the save when
+  /// another device saved since that copy was loaded; then the latest data is
+  /// downloaded and [apply] runs again on top of it, so nobody's entry is lost.
+  /// When [changed] says nothing was changed, nothing is saved.
+  Future<T> _change<T>(T Function() apply, {bool Function(T result)? changed}) => _locked(() async {
+    var latest = false;
+    if (!_ready) {
+      await _sync();
+      latest = true;
+    }
+    for (var attempt = 1; ; attempt++) {
+      final T result;
+      try {
+        result = apply();
+      } catch (_) {
+        // It may have stopped halfway (e.g. a damaged backup file), so never
+        // keep or save what is in memory now.
+        _hydrated = false;
+        if (latest) rethrow;
+        // Refused on a copy that may be old: decide on the latest data.
+        await _sync();
+        latest = true;
+        continue;
+      }
+      if (changed != null && !changed(result)) {
+        if (latest) return result;
+        await _sync();
+        latest = true;
+        continue;
+      }
+
+      final payload = _buildExportPayload()..['save_id'] = '$_deviceId-${++_saveCount}';
+      try {
+        _rev = await store.write(payload, _rev);
+        _justSaved = true;
+        return result;
+      } catch (e) {
+        // Forget the unsaved change, and look at what is really stored.
+        _hydrated = false;
+        try {
+          await _sync();
+        } catch (_) {
+          throw e;
+        }
+        // The save did arrive and only its answer was lost.
+        if (_storedSaveId == payload['save_id']) return result;
+        if (e is! StoreConflict || attempt >= 4) rethrow;
+        latest = true;
+      }
+    }
+  });
 
   void _seedDefaultVarieties() {
     final defaults = [
@@ -86,13 +153,12 @@ class WebDhanRepository implements DhanRepository {
       ('Hybrid / Common', 50.0, 'Standard mandi grade'),
     ];
     for (final d in defaults) {
-      _varieties.add(
-        PaddyVariety(id: _nextId++, name: d.$1, defaultBagWeightKg: d.$2, notes: d.$3),
-      );
+      _varieties.add(PaddyVariety(id: _nextId++, name: d.$1, defaultBagWeightKg: d.$2, notes: d.$3));
     }
   }
 
   void _hydrateFromPayload(Map<String, Object?> payload) {
+    _storedSaveId = payload['save_id'];
     _parties.clear();
     _varieties.clear();
     _transactions.clear();
@@ -158,41 +224,20 @@ class WebDhanRepository implements DhanRepository {
     _nextId = maxId + 1;
   }
 
-  /// Saves the whole data set. Saves run one after another so an older copy
-  /// never overwrites a newer one.
-  Future<void> _persist() {
-    final payload = _buildExportPayload();
-    final next = _saving.catchError((_) {}).then((_) async {
-      try {
-        _rev = await store.write(payload, _rev);
-      } on StoreConflict {
-        // Another device saved first. Drop this change; next action reloads the latest data.
-        _hydrated = false;
-        rethrow;
-      }
-    });
-    _saving = next;
-    return next;
-  }
-
   Map<String, Object?> _buildExportPayload() => {
-        'app': 'Dhan Manager',
-        'version': 1,
-        'exported_at': DateTime.now().toIso8601String(),
-        'parties': _parties.map((p) => p.toMap()).toList(),
-        'varieties': _varieties.map((v) => v.toMap()).toList(),
-        'transactions': _transactions.map((t) => t.toMap()).toList(),
-        'payments': _payments.map((p) => p.toMap()).toList(),
-        'stock_adjustments': _adjustments.map((a) => a.toMap()).toList(),
-        'labourers': _labourers.map((l) => l.toMap()).toList(),
-        'labour_wages': _labourWages.map((w) => w.toMap()).toList(),
-        'labour_payments': _labourPayments.map((p) => p.toMap()).toList(),
-        'settings': _settings
-            .toKeyValueMap()
-            .entries
-            .map((e) => {'key': e.key, 'value': e.value})
-            .toList(),
-      };
+    'app': 'Dhan Manager',
+    'version': 1,
+    'exported_at': DateTime.now().toIso8601String(),
+    'parties': _parties.map((p) => p.toMap()).toList(),
+    'varieties': _varieties.map((v) => v.toMap()).toList(),
+    'transactions': _transactions.map((t) => t.toMap()).toList(),
+    'payments': _payments.map((p) => p.toMap()).toList(),
+    'stock_adjustments': _adjustments.map((a) => a.toMap()).toList(),
+    'labourers': _labourers.map((l) => l.toMap()).toList(),
+    'labour_wages': _labourWages.map((w) => w.toMap()).toList(),
+    'labour_payments': _labourPayments.map((p) => p.toMap()).toList(),
+    'settings': _settings.toKeyValueMap().entries.map((e) => {'key': e.key, 'value': e.value}).toList(),
+  };
 
   List<Map<String, Object?>> _castRowList(Object? raw) {
     if (raw is! List) return const [];
@@ -203,8 +248,13 @@ class WebDhanRepository implements DhanRepository {
   }
 
   @override
-  Future<DhanSnapshot> loadSnapshot() async {
-    await _ensureLoaded();
+  Future<DhanSnapshot> loadSnapshot() => _locked(() async {
+    if (!(_justSaved && _ready)) await _sync();
+    _justSaved = false;
+    return _snapshot();
+  });
+
+  DhanSnapshot _snapshot() {
     final parties = List<Party>.from(_parties)
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final varieties = List<PaddyVariety>.from(_varieties)
@@ -240,35 +290,28 @@ class WebDhanRepository implements DhanRepository {
   }
 
   @override
-  Future<int> saveParty(Party party) async {
-    await _ensureLoaded();
+  Future<int> saveParty(Party party) => _change(() {
     if (party.id == 0) {
       final saved = party.copyWith(id: _nextId++);
       _parties.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _parties.indexWhere((p) => p.id == party.id);
     if (idx >= 0) _parties[idx] = party;
-    await _persist();
     return party.id;
-  }
+  });
 
   @override
-  Future<bool> deleteParty(int partyId) async {
-    await _ensureLoaded();
-    if (_transactions.any((t) => t.partyId == partyId) ||
-        _payments.any((p) => p.partyId == partyId)) {
+  Future<bool> deleteParty(int partyId) => _change(() {
+    if (_transactions.any((t) => t.partyId == partyId) || _payments.any((p) => p.partyId == partyId)) {
       return false;
     }
     _parties.removeWhere((p) => p.id == partyId);
-    await _persist();
     return true;
-  }
+  }, changed: (ok) => ok);
 
   @override
-  Future<int> saveVariety(PaddyVariety variety) async {
-    await _ensureLoaded();
+  Future<int> saveVariety(PaddyVariety variety) => _change(() {
     final duplicate = _varieties.any(
       (v) => v.id != variety.id && v.name.toLowerCase() == variety.name.trim().toLowerCase(),
     );
@@ -277,52 +320,42 @@ class WebDhanRepository implements DhanRepository {
     if (variety.id == 0) {
       final saved = variety.copyWith(id: _nextId++);
       _varieties.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _varieties.indexWhere((v) => v.id == variety.id);
     if (idx >= 0) _varieties[idx] = variety;
-    await _persist();
     return variety.id;
-  }
+  });
 
   @override
-  Future<bool> deleteVariety(int varietyId) async {
-    await _ensureLoaded();
+  Future<bool> deleteVariety(int varietyId) => _change(() {
     if (_transactions.any((t) => t.varietyId == varietyId) ||
         _adjustments.any((a) => a.varietyId == varietyId)) {
       return false;
     }
     _varieties.removeWhere((v) => v.id == varietyId);
-    await _persist();
     return true;
-  }
+  }, changed: (ok) => ok);
 
   @override
-  Future<int> saveTransaction(PaddyTransaction tx) async {
-    await _ensureLoaded();
+  Future<int> saveTransaction(PaddyTransaction tx) => _change(() {
     if (tx.id == 0) {
       final saved = tx.copyWith(id: _nextId++);
       _transactions.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _transactions.indexWhere((t) => t.id == tx.id);
     if (idx >= 0) _transactions[idx] = tx;
-    await _persist();
     return tx.id;
-  }
+  });
 
   @override
-  Future<void> deleteTransaction(int id) async {
-    await _ensureLoaded();
+  Future<void> deleteTransaction(int id) => _change(() {
     _transactions.removeWhere((t) => t.id == id);
-    await _persist();
-  }
+  });
 
   @override
-  Future<int> savePayment(PaymentRecord payment) async {
-    await _ensureLoaded();
+  Future<int> savePayment(PaymentRecord payment) => _change(() {
     if (payment.id == 0) {
       final id = _nextId++;
       _payments.add(
@@ -338,25 +371,20 @@ class WebDhanRepository implements DhanRepository {
           createdAt: payment.createdAt,
         ),
       );
-      await _persist();
       return id;
     }
     final idx = _payments.indexWhere((p) => p.id == payment.id);
     if (idx >= 0) _payments[idx] = payment;
-    await _persist();
     return payment.id;
-  }
+  });
 
   @override
-  Future<void> deletePayment(int id) async {
-    await _ensureLoaded();
+  Future<void> deletePayment(int id) => _change(() {
     _payments.removeWhere((p) => p.id == id);
-    await _persist();
-  }
+  });
 
   @override
-  Future<int> saveStockAdjustment(StockAdjustment adj) async {
-    await _ensureLoaded();
+  Future<int> saveStockAdjustment(StockAdjustment adj) => _change(() {
     if (adj.id == 0) {
       final id = _nextId++;
       _adjustments.add(
@@ -372,116 +400,92 @@ class WebDhanRepository implements DhanRepository {
           createdAt: adj.createdAt,
         ),
       );
-      await _persist();
       return id;
     }
     final idx = _adjustments.indexWhere((a) => a.id == adj.id);
     if (idx >= 0) _adjustments[idx] = adj;
-    await _persist();
     return adj.id;
-  }
+  });
 
   @override
-  Future<void> deleteStockAdjustment(int id) async {
-    await _ensureLoaded();
+  Future<void> deleteStockAdjustment(int id) => _change(() {
     _adjustments.removeWhere((a) => a.id == id);
-    await _persist();
-  }
+  });
 
   @override
-  Future<void> saveSettings(AppSettings settings) async {
-    await _ensureLoaded();
+  Future<void> saveSettings(AppSettings settings) => _change(() {
     _settings = settings;
-    await _persist();
-  }
+  });
 
   @override
-  Future<int> saveLabourer(Labourer labourer) async {
-    await _ensureLoaded();
+  Future<int> saveLabourer(Labourer labourer) => _change(() {
     if (labourer.id == 0) {
       final saved = labourer.copyWith(id: _nextId++);
       _labourers.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _labourers.indexWhere((l) => l.id == labourer.id);
     if (idx >= 0) _labourers[idx] = labourer;
-    await _persist();
     return labourer.id;
-  }
+  });
 
   @override
-  Future<bool> deleteLabourer(int labourerId) async {
-    await _ensureLoaded();
+  Future<bool> deleteLabourer(int labourerId) => _change(() {
     if (_labourWages.any((w) => w.labourerId == labourerId) ||
         _labourPayments.any((p) => p.labourerId == labourerId)) {
       return false;
     }
     _labourers.removeWhere((l) => l.id == labourerId);
-    await _persist();
     return true;
-  }
+  }, changed: (ok) => ok);
 
   @override
-  Future<int> saveLabourWage(LabourWage wage) async {
-    await _ensureLoaded();
+  Future<int> saveLabourWage(LabourWage wage) => _change(() {
     if (wage.id == 0) {
       final saved = wage.copyWith(id: _nextId++);
       _labourWages.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _labourWages.indexWhere((w) => w.id == wage.id);
     if (idx >= 0) _labourWages[idx] = wage;
-    await _persist();
     return wage.id;
-  }
+  });
 
   @override
-  Future<void> deleteLabourWage(int id) async {
-    await _ensureLoaded();
+  Future<void> deleteLabourWage(int id) => _change(() {
     _labourWages.removeWhere((w) => w.id == id);
-    await _persist();
-  }
+  });
 
   @override
-  Future<int> saveLabourPayment(LabourPayment payment) async {
-    await _ensureLoaded();
+  Future<int> saveLabourPayment(LabourPayment payment) => _change(() {
     if (payment.id == 0) {
       final saved = payment.copyWith(id: _nextId++);
       _labourPayments.add(saved);
-      await _persist();
       return saved.id;
     }
     final idx = _labourPayments.indexWhere((p) => p.id == payment.id);
     if (idx >= 0) _labourPayments[idx] = payment;
-    await _persist();
     return payment.id;
-  }
+  });
 
   @override
-  Future<void> deleteLabourPayment(int id) async {
-    await _ensureLoaded();
+  Future<void> deleteLabourPayment(int id) => _change(() {
     _labourPayments.removeWhere((p) => p.id == id);
-    await _persist();
-  }
+  });
 
   @override
-  Future<Map<String, Object?>> exportAllData() async {
-    await _ensureLoaded();
+  Future<Map<String, Object?>> exportAllData() => _locked(() async {
+    await _sync();
     return _buildExportPayload();
-  }
+  });
 
   @override
-  Future<void> restoreAllData(Map<String, Object?> payload) async {
-    await _ensureLoaded();
+  Future<void> restoreAllData(Map<String, Object?> payload) => _change(() {
     _hydrateFromPayload(payload);
-    await _persist();
-  }
+  });
 
   @override
-  Future<void> clearAllData({bool keepDefaultVarieties = true}) async {
-    await _ensureLoaded();
+  Future<void> clearAllData({bool keepDefaultVarieties = true}) => _change(() {
     _parties.clear();
     _transactions.clear();
     _payments.clear();
@@ -492,7 +496,5 @@ class WebDhanRepository implements DhanRepository {
     if (!keepDefaultVarieties) {
       _varieties.clear();
     }
-    await _persist();
-  }
-
+  });
 }

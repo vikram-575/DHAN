@@ -68,10 +68,17 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> refresh() async {
-    _isLoading = true;
-    _error = null;
-    notifyListeners();
+  bool _loadedOnce = false;
+
+  /// Reloads the data. The screen stays visible while this runs; the full-page
+  /// spinner shows only on the first load, after an error, or when
+  /// [showLoading] is set (another person signed in).
+  Future<void> refresh({bool showLoading = false}) async {
+    if (showLoading || !_loadedOnce || _error != null) {
+      _isLoading = true;
+      _error = null;
+      notifyListeners();
+    }
 
     try {
       final snap = await _repository.loadSnapshot();
@@ -85,6 +92,8 @@ class AppController extends ChangeNotifier {
       _labourWages = snap.labourWages;
       _labourPayments = snap.labourPayments;
       _recompute();
+      _loadedOnce = true;
+      _error = null;
     } catch (e) {
       _error = e.toString();
     } finally {

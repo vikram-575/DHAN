@@ -1,0 +1,8 @@
+# Render: Dashboard -> New -> Blueprint -> pick the DHAN repo -> Apply.
+# A static site is served compressed from Render's CDN and never sleeps.
+services:
+  - type: web
+    name: dhan-manager
+    runtime: static
+    buildCommand: bash tool/render_build.sh
+    staticPublishPath: ./build/web

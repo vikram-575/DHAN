@@ -238,7 +238,7 @@ def main() -> None:
     ap.add_argument("--pin", default="", help="PIN other devices must enter (required with --wifi)")
     args = ap.parse_args()
     if not (WEB_DIR / "index.html").exists():
-        sys.exit(f"Web app not built. Run: flutter build web --release -O1  (looked in {WEB_DIR})")
+        sys.exit(f"Web app not built. Run: flutter build web --release  (looked in {WEB_DIR})")
     if args.wifi:
         pin = args.pin.strip()
         if len(pin) < 4:

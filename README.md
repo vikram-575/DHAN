@@ -2,13 +2,17 @@
 
 ## Run on this computer (web)
 
-1. Build once after code changes: `flutter build web --release -O1 --no-wasm-dry-run` (-O1: the default -O4 build throws an error at start-up with Supabase)
+1. Build once after code changes: `flutter build web --release --no-wasm-dry-run`
+   (after adding a new package, delete `.dart_tool/flutter_build` first: an old cache can leave the package out)
 2. Double-click `start_dhan.bat`, or run `python tool/dhan_server.py`, then open http://localhost:8080
 
 **Data is kept in Supabase** (project `wktbkmzxbyzvgmpbrzzz`). The app opens with a sign-in
 screen; only signed-in users can read their own data (row level security). Set up the tables
 once with `supabase/migrations/20261223000000_dhan_store.sql`. Users are added in the Supabase
 dashboard (Authentication -> Users); public sign-up is switched off.
+
+**Live website:** `render.yaml` describes a free Render *static site* (compressed, never sleeps).
+In Render choose New -> Blueprint, pick this repo and click Apply. It rebuilds on every push to `main`.
 
 On the first sign-in, the data from `data/dhan_data.json` on this computer is copied to Supabase.
 That file then stays as an old backup. To keep data only on this computer instead, build with
