@@ -9,6 +9,7 @@ import '../app_controller.dart';
 import '../parties/party_dialogs.dart';
 import '../parties/party_search_field.dart';
 import '../stock/stock_dialogs.dart';
+import 'confirm_entry_dialog.dart';
 
 Future<void> showLoadingFormSheet(
   BuildContext context,
@@ -255,6 +256,7 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
         notes: _notesCtrl.text.trim(),
         createdAt: widget.existing?.createdAt ?? DateTime.now(),
       );
+      if (!mounted || !await confirmEntry(context, widget.controller, tx)) return;
       await widget.controller.saveTransaction(tx);
       if (mounted) {
         Navigator.pop(context);

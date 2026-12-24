@@ -9,6 +9,7 @@ import '../app_controller.dart';
 import '../parties/party_dialogs.dart';
 import '../parties/party_search_field.dart';
 import '../stock/stock_dialogs.dart';
+import 'confirm_entry_dialog.dart';
 
 Future<void> showBuyingFormSheet(
   BuildContext context,
@@ -311,6 +312,7 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
         paymentDueDate: _dueAmt > 0 ? _dueDate : null,
         createdAt: widget.existing?.createdAt ?? DateTime.now(),
       );
+      if (!mounted || !await confirmEntry(context, widget.controller, tx)) return;
       await widget.controller.saveTransaction(tx);
       if (mounted) {
         Navigator.pop(context);

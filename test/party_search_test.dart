@@ -1,6 +1,7 @@
 import 'package:dhan_manager/data/repositories/web_dhan_repository.dart';
 import 'package:dhan_manager/domain/models/party.dart';
 import 'package:dhan_manager/ui/core/theme/app_theme.dart';
+import 'package:dhan_manager/ui/core/utils/formatters.dart';
 import 'package:dhan_manager/ui/core/widgets/loading_view.dart';
 import 'package:dhan_manager/ui/features/app_controller.dart';
 import 'package:dhan_manager/ui/features/parties/party_search_field.dart';
@@ -117,6 +118,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(fieldText(tester), 'Aman, Kheri');
     expect(controller.parties.length, 3);
+  });
+
+  testWidgets('a slip is saved only after date, variety, rate and bill are confirmed', (tester) async {
+    await openForm(tester);
+    Future<void> fill(String label, String text) async {
+      final f = find.widgetWithText(TextFormField, label);
+      await tester.ensureVisible(f.first);
+      await tester.enterText(f.first, text);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save() async {
+      final button = find.text('Save Buying Record');
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await fill('Farmer / Supplier *', 'Aman');
+    await fill('Bags (Bora) *', '50');
+    await fill('Wt per Bag', '40.2');
+    await save();
+    expect(find.text('Check before saving'), findsNothing, reason: 'the rate is still missing');
+    final rate = find.byWidgetPredicate(
+      (w) => w is TextField && (w.decoration?.labelText ?? '').startsWith('Rate'),
+    );
+    await tester.ensureVisible(rate.first);
+    // A quintal rate typed in the per-kg box gets a warning.
+    await tester.enterText(rate.first, '2200');
+    await tester.pumpAndSettle();
+    await save();
+    expect(find.text('The rate looks wrong. Check /kg or /qtl.'), findsOneWidget);
+    await tester.tap(find.text('Go Back & Edit'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(rate.first);
+    await tester.enterText(rate.first, '22');
+    await tester.pumpAndSettle();
+    await save();
+    expect(find.text('The rate looks wrong. Check /kg or /qtl.'), findsNothing);
+
+    // 50 bags x 39 kg payable x Rs 22 = 42,900, less 1.5% labour = 42,256.50
+    final dialog = find.byType(AlertDialog);
+    Finder shown(String t) => find.descendant(of: dialog, matching: find.text(t));
+    expect(shown('Check before saving'), findsOneWidget);
+    expect(shown(AppFormat.date(DateTime.now())), findsOneWidget);
+    expect(shown('Basmati 1121'), findsOneWidget);
+    expect(shown('₹2200/qtl'), findsOneWidget);
+    expect(shown(AppFormat.currency(42256.5, decimals: true)), findsWidgets);
+    expect(shown('Aman, Kheri'), findsOneWidget);
+    expect(shown('The date is not today.'), findsNothing);
+
+    await tester.tap(find.text('Go Back & Edit'));
+    await tester.pumpAndSettle();
+    expect(controller.transactions, isEmpty, reason: 'nothing saved without confirming');
+    expect(fieldText(tester), 'Aman, Kheri', reason: 'the form is still filled in');
+
+    await save();
+    await tester.tap(find.text('Confirm & Save'));
+    await tester.pumpAndSettle();
+    expect(controller.transactions.single.totalAmount, closeTo(42256.5, 0.01));
+    expect(find.byType(PartySearchField), findsNothing, reason: 'the form closed');
   });
 
   testWidgets('loading screen shows until the data is there', (tester) async {
