@@ -109,6 +109,7 @@ Future<bool> confirmEntry(BuildContext context, AppController controller, PaddyT
               buying ? 'Payable weight' : 'Weight',
               '${AppFormat.kg(tx.payableWeightKg)}  •  ${AppFormat.bags(tx.bags)}',
             ),
+            if (tx.bags > 0) small('Weight per bag', '${AppFormat.bagWeight(tx.grossKgPerBag)} kg'),
             small(
               buying ? 'Paid now' : 'Received now',
               AppFormat.currency(tx.paidNowAmount, decimals: true),

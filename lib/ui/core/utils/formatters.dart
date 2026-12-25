@@ -60,6 +60,9 @@ class AppFormat {
     return withUnit ? '$txt qtl' : txt;
   }
 
+  /// 40 -> "40", 35.2 -> "35.2": never rounds a bag weight to whole kilos.
+  static String bagWeight(double kg) => kg.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+
   static String bags(int count, {bool withUnit = true}) {
     final txt = _intFmt.format(count);
     if (!withUnit) return txt;

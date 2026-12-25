@@ -10,7 +10,7 @@ import '../app_controller.dart';
 Future<int?> showVarietyFormDialog(BuildContext context, AppController controller, {PaddyVariety? existing}) async {
   final nameCtrl = TextEditingController(text: existing?.name ?? '');
   final bagWtCtrl = TextEditingController(
-    text: (existing?.defaultBagWeightKg ?? controller.settings.defaultBagWeightKg).toStringAsFixed(0),
+    text: existing == null ? '' : AppFormat.bagWeight(existing.defaultBagWeightKg),
   );
   final notesCtrl = TextEditingController(text: existing?.notes ?? '');
   final formKey = GlobalKey<FormState>();
@@ -38,8 +38,12 @@ Future<int?> showVarietyFormDialog(BuildContext context, AppController controlle
               TextFormField(
                 controller: bagWtCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Default Bag Weight (kg)', suffixText: 'kg/bag'),
-                validator: (v) => AppFormat.parseDouble(v ?? '') <= 0 ? 'Enter weight > 0' : null,
+                decoration: const InputDecoration(labelText: 'Weight per Bag *',
+                  suffixText: 'kg',
+                  hintText: 'e.g., 40.2',
+                  helperText: 'Weight on the scale, bori included.\nFilled in by itself on new slips.',
+                  helperMaxLines: 2),
+                validator: (v) => AppFormat.parseDouble(v ?? '') <= 0 ? 'Enter weight per bag' : null,
               ),
               const SizedBox(height: 12),
               TextFormField(
@@ -60,14 +64,14 @@ Future<int?> showVarietyFormDialog(BuildContext context, AppController controlle
                 PaddyVariety(
                   id: existing?.id ?? 0,
                   name: nameCtrl.text.trim(),
-                  defaultBagWeightKg: AppFormat.parseDouble(bagWtCtrl.text, fallback: 50),
+                  defaultBagWeightKg: AppFormat.parseDouble(bagWtCtrl.text),
                   notes: notesCtrl.text.trim(),
                 ),
               );
               if (ctx.mounted) Navigator.pop(ctx, savedId);
-            } catch (_) {
+            } catch (e) {
               if (ctx.mounted) {
-                showAppSnackBar(ctx, 'Variety name already exists.', isError: true);
+                showAppSnackBar(ctx, e is StateError ? e.message : e.toString(), isError: true);
               }
             }
           },
@@ -77,9 +81,8 @@ Future<int?> showVarietyFormDialog(BuildContext context, AppController controlle
     ),
   );
 
-  nameCtrl.dispose();
-  bagWtCtrl.dispose();
-  notesCtrl.dispose();
+  // The text boxes are still on screen while the dialog closes, so their
+  // controllers are left to be cleaned up with it instead of disposed here.
   return id;
 }
 
@@ -99,6 +102,7 @@ Future<void> showStockAdjustmentDialog(
   var selectedVarietyId = e?.varietyId ?? initialVarietyId ?? controller.varieties.first.id;
   var type = e?.type ?? AdjustmentType.opening;
   var selectedDate = e?.date ?? DateTime.now();
+  String? autoWeight;
 
   final bagsCtrl = TextEditingController(text: e != null && e.bags > 0 ? '${e.bags}' : '');
   final wtCtrl = TextEditingController(text: e != null ? num(e.weightKg) : '');
@@ -164,8 +168,11 @@ Future<void> showStockAdjustmentDialog(
                           onChanged: (val) {
                             final bags = AppFormat.parseInt(val);
                             final v = controller.varietyById(selectedVarietyId);
-                            if (bags > 0 && v != null && wtCtrl.text.trim().isEmpty) {
-                              wtCtrl.text = (bags * v.defaultBagWeightKg).toStringAsFixed(0);
+                            // Keep filling while typing (5, then 50), but never over a typed weight.
+                            if (bags > 0 && v != null && (wtCtrl.text.trim().isEmpty || wtCtrl.text == autoWeight)) {
+                              // Stock is counted without the bori.
+                              final net = v.defaultBagWeightKg - controller.settings.defaultBardanaKgPerBag;
+                              wtCtrl.text = autoWeight = AppFormat.bagWeight(bags * net);
                             }
                           },
                         ),

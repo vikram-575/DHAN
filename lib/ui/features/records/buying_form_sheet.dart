@@ -72,6 +72,9 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
   String _paymentMode = 'Cash';
   bool _rateIsPerQuintal = false;
   bool _saving = false;
+
+  /// The weight per bag came from the variety and nobody typed over it.
+  bool _perBagFromVariety = false;
   DateTime? _dueDate;
 
   @override
@@ -131,6 +134,25 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
     _paidCtrl = TextEditingController(text: e != null && e.paidNowAmount > 0 ? _cleanNum(e.paidNowAmount) : '');
     _vehicleCtrl = TextEditingController(text: e?.vehicleNo ?? '');
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
+    if (e == null) _fillPerBagFromVariety();
+  }
+
+  void _fillPerBagFromVariety() {
+    final v = _varietyId == null ? null : widget.controller.varietyById(_varietyId!);
+    if (v == null) return;
+    _perBagCtrl.text = AppFormat.bagWeight(v.defaultBagWeightKg);
+    _perBagFromVariety = true;
+  }
+
+  /// Another variety brings its own weight per bag, unless a weight was typed.
+  void _setVariety(int? id) {
+    _varietyId = id;
+    if (_perBagFromVariety) {
+      _fillPerBagFromVariety();
+      _onBagsOrPerBagChanged('');
+    } else {
+      setState(() {});
+    }
   }
 
   String _grams(double kg) => (kg * 1000).round().toString();
@@ -228,6 +250,9 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
     final perBag = AppFormat.parseDouble(_perBagCtrl.text);
     if (_bags > 0 && perBag > 0) {
       _grossCtrl.text = _cleanNum3(_bags * perBag + _loose);
+    } else if (_bags > 0 && _perBagCtrl.text.trim().isEmpty && _gross > _loose) {
+      // Total was typed before the bags: keep it and show the average.
+      _perBagCtrl.text = _cleanNum3((_gross - _loose) / _bags);
     }
     setState(() {});
   }
@@ -236,6 +261,11 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
   void _onGrossChanged(String _) {
     if (_bags > 0 && _gross > _loose) {
       _perBagCtrl.text = _cleanNum3((_gross - _loose) / _bags);
+      _perBagFromVariety = false;
+    } else if (_perBagFromVariety && _gross > 0) {
+      // A typed total must not be replaced by bags x standard weight later.
+      _perBagCtrl.clear();
+      _perBagFromVariety = false;
     }
     setState(() {});
   }
@@ -481,11 +511,11 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
                           .map(
                             (v) => DropdownMenuItem(
                               value: v.id,
-                              child: Text('${v.name} (${v.defaultBagWeightKg.toStringAsFixed(0)}kg)'),
+                              child: Text('${v.name} (${AppFormat.bagWeight(v.defaultBagWeightKg)} kg)', overflow: TextOverflow.ellipsis),
                             ),
                           )
                           .toList(),
-                      onChanged: (v) => setState(() => _varietyId = v),
+                      onChanged: _setVariety,
                       validator: (v) => v == null ? 'Select variety' : null,
                     ),
                   ),
@@ -495,7 +525,7 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
                     onPressed: () async {
                       final newId = await showVarietyFormDialog(context, widget.controller);
                       if (newId != null && mounted) {
-                        setState(() => _varietyId = newId);
+                        _setVariety(newId);
                       }
                     },
                     icon: const Icon(Icons.add),
@@ -525,7 +555,10 @@ class _BuyingFormSheetState extends State<_BuyingFormSheet> {
                         hintText: 'e.g. 40.2',
                         suffixText: 'kg',
                       ),
-                      onChanged: _onBagsOrPerBagChanged,
+                      onChanged: (v) {
+                        _perBagFromVariety = false;
+                        _onBagsOrPerBagChanged(v);
+                      },
                     ),
                   ),
                 ],

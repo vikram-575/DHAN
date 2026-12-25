@@ -143,7 +143,7 @@ class StockView extends StatelessWidget {
                                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                                       ),
                                       Text(
-                                        'Std bag: ${s.variety.defaultBagWeightKg.toStringAsFixed(0)} kg${s.variety.notes.isNotEmpty ? " • ${s.variety.notes}" : ""}',
+                                        'Std bag: ${AppFormat.bagWeight(s.variety.defaultBagWeightKg)} kg${s.variety.notes.isNotEmpty ? " • ${s.variety.notes}" : ""}',
                                         style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
                                       ),
                                     ],

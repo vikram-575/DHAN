@@ -180,7 +180,8 @@ class _LoadingFormSheetState extends State<_LoadingFormSheet> {
     final v = _varietyId != null ? widget.controller.varietyById(_varietyId!) : null;
     if (bags <= 0 || v == null) return;
     final tare = bags * widget.controller.settings.defaultBardanaKgPerBag;
-    final gross = (bags * v.defaultBagWeightKg) + tare;
+    // The variety's bag weight is the weight on the scale, bori included.
+    final gross = bags * v.defaultBagWeightKg;
     setState(() {
       _grossCtrl.text = _cleanNum(gross);
       if (!_tareEditedManually) _tareCtrl.text = _cleanNum(tare);

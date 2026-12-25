@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
+import 'varieties_card.dart';
 
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key, required this.controller});
@@ -23,7 +24,6 @@ class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _ownerCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _addressCtrl;
-  late final TextEditingController _bagWtCtrl;
   late final TextEditingController _bardanaCtrl;
   late final TextEditingController _dhaltaCtrl;
   late final TextEditingController _labourCtrl;
@@ -40,7 +40,6 @@ class _SettingsViewState extends State<SettingsView> {
     _ownerCtrl = TextEditingController(text: s.ownerName);
     _phoneCtrl = TextEditingController(text: s.phone);
     _addressCtrl = TextEditingController(text: s.address);
-    _bagWtCtrl = TextEditingController(text: s.defaultBagWeightKg.toStringAsFixed(0));
     _bardanaCtrl = TextEditingController();
     _dhaltaCtrl = TextEditingController();
     _labourCtrl = TextEditingController();
@@ -53,7 +52,6 @@ class _SettingsViewState extends State<SettingsView> {
   static String _grams(double kg) => (kg * 1000).round().toString();
 
   void _fillWeighingDefaults(AppSettings s) {
-    _bagWtCtrl.text = s.defaultBagWeightKg.toStringAsFixed(0);
     _bardanaCtrl.text = _grams(s.defaultBardanaKgPerBag);
     _dhaltaCtrl.text = _grams(s.defaultDhaltaKgPerBag);
     _labourCtrl.text = _grams(s.defaultLabourKgPerBag);
@@ -64,7 +62,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   @override
   void dispose() {
-    for (final c in [_businessCtrl, _ownerCtrl, _phoneCtrl, _addressCtrl, _bagWtCtrl, _bardanaCtrl, _dhaltaCtrl, _labourCtrl, _payDaysCtrl, _labourKgCtrl, _labourPctCtrl]) {
+    for (final c in [_businessCtrl, _ownerCtrl, _phoneCtrl, _addressCtrl, _bardanaCtrl, _dhaltaCtrl, _labourCtrl, _payDaysCtrl, _labourKgCtrl, _labourPctCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -82,7 +80,7 @@ class _SettingsViewState extends State<SettingsView> {
       ownerName: _ownerCtrl.text.trim(),
       phone: _phoneCtrl.text.trim(),
       address: _addressCtrl.text.trim(),
-      defaultBagWeightKg: AppFormat.parseDouble(_bagWtCtrl.text, fallback: 50.0).clamp(1.0, 200.0),
+      defaultBagWeightKg: widget.controller.settings.defaultBagWeightKg,
       defaultBardanaKgPerBag: AppFormat.parseDouble(_bardanaCtrl.text, fallback: 700).clamp(0.0, 10000.0) / 1000.0,
       defaultDhaltaKgPerBag: AppFormat.parseDouble(_dhaltaCtrl.text, fallback: 200).clamp(0.0, 10000.0) / 1000.0,
       defaultLabourKgPerBag: AppFormat.parseDouble(_labourCtrl.text, fallback: 300).clamp(0.0, 10000.0) / 1000.0,
@@ -212,17 +210,6 @@ class _SettingsViewState extends State<SettingsView> {
                         children: [
                           Expanded(
                             child: TextField(
-                              controller: _bagWtCtrl,
-                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              decoration: const InputDecoration(
-                                labelText: 'Default Bag Weight',
-                                suffixText: 'kg/bag',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
                               controller: _payDaysCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
@@ -276,6 +263,8 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
               ),
+              const SizedBox(height: 14),
+              VarietiesCard(controller: widget.controller),
               const SizedBox(height: 14),
               Card(
                 child: ListTile(
