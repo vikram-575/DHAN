@@ -4,7 +4,9 @@ import '../../../domain/models/labour.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
+import '../../../domain/models/labour_earning.dart';
 import '../app_controller.dart';
+import 'earning_breakdown.dart';
 
 String _clean(double v, {int digits = 2}) {
   if (v == v.roundToDouble()) return v.toStringAsFixed(0);
@@ -199,7 +201,7 @@ class _LabourerFormState extends State<_LabourerForm> {
 }
 
 // ---------------------------------------------------------------------------
-// Daily wage: quintals weighed x 1.5 kg x paddy rate
+// Daily wage: % of the day's purchase amount, shared among labourers
 // ---------------------------------------------------------------------------
 
 Future<void> showDailyWageSheet(
@@ -224,13 +226,11 @@ class _DailyWageForm extends StatefulWidget {
 }
 
 class _DailyWageFormState extends State<_DailyWageForm> {
-  final _qtl = TextEditingController();
-  final _kgPerQtl = TextEditingController();
-  final _rate = TextEditingController();
+  final _purchase = TextEditingController();
+  final _percent = TextEditingController();
   final _notes = TextEditingController();
   late DateTime _date;
   final Set<int> _selected = {};
-  bool _includeLoading = false;
   bool _paidNow = true;
   String _mode = 'Cash';
   bool _saving = false;
@@ -240,7 +240,7 @@ class _DailyWageFormState extends State<_DailyWageForm> {
     super.initState();
     final now = DateTime.now();
     _date = widget.initialDate ?? DateTime(now.year, now.month, now.day);
-    _kgPerQtl.text = _clean(widget.controller.settings.labourKgPerQuintal);
+    _percent.text = AppFormat.bagWeight(widget.controller.settings.labourEarningPercent);
     final active = widget.controller.labourers.where((l) => l.isActive).toList();
     if (widget.preselectedLabourerId != null) {
       _selected.add(widget.preselectedLabourerId!);
@@ -252,26 +252,27 @@ class _DailyWageFormState extends State<_DailyWageForm> {
 
   @override
   void dispose() {
-    for (final c in [_qtl, _kgPerQtl, _rate, _notes]) {
+    for (final c in [_purchase, _percent, _notes]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  DailyWeighing get _day => widget.controller.dailyWeighing(_date);
+  LabourEarning get _day => widget.controller.labourEarningOn(_date);
 
-  /// Suggest quintals and paddy rate from that day's slips.
+  /// Wages already saved for this date, so the day is not paid twice.
+  double get _alreadySaved => widget.controller.labourWages
+      .where((w) => DateUtils.isSameDay(w.date, _date))
+      .fold(0, (sum, w) => sum + w.amount);
+
   void _fillFromDay() {
-    final d = _day;
-    final q = d.buyingQuintals + (_includeLoading ? d.loadingQuintals : 0);
-    _qtl.text = q > 0 ? _clean(q, digits: 2) : '';
-    _rate.text = d.avgBuyingRatePerKg > 0 ? _clean(d.avgBuyingRatePerKg, digits: 2) : _rate.text;
+    final amount = _day.purchaseAmount;
+    _purchase.text = amount > 0 ? _clean(amount) : '';
   }
 
-  double get _quintals => AppFormat.parseDouble(_qtl.text);
-  double get _kg => AppFormat.parseDouble(_kgPerQtl.text);
-  double get _rateKg => AppFormat.parseDouble(_rate.text);
-  double get _total => LabourWage.calculate(quintals: _quintals, kgPerQuintal: _kg, paddyRatePerKg: _rateKg);
+  double get _base => AppFormat.parseDouble(_purchase.text);
+  double get _pct => AppFormat.parseDouble(_percent.text);
+  double get _total => _base * _pct / 100;
 
   Future<void> _save() async {
     if (_selected.isEmpty) {
@@ -279,12 +280,13 @@ class _DailyWageFormState extends State<_DailyWageForm> {
       return;
     }
     if (_total <= 0) {
-      showAppSnackBar(context, 'Enter quintals weighed, kg per quintal and paddy rate.', isError: true);
+      showAppSnackBar(context, 'Enter the purchase amount and labour %.', isError: true);
       return;
     }
     setState(() => _saving = true);
     try {
       final n = _selected.length;
+      final qtl = _day.quintals;
       final now = DateTime.now();
       final when = DateTime(_date.year, _date.month, _date.day, now.hour, now.minute);
       final note = [
@@ -297,9 +299,9 @@ class _DailyWageFormState extends State<_DailyWageForm> {
             id: 0,
             labourerId: id,
             date: when,
-            quintals: _quintals / n,
-            kgPerQuintal: _kg,
-            paddyRatePerKg: _rateKg,
+            quintals: qtl / n,
+            kgPerQuintal: _pct,
+            paddyRatePerKg: qtl > 0 ? _base / (qtl * 100) : 0,
             amount: _total / n,
             notes: note,
             createdAt: now,
@@ -379,40 +381,26 @@ class _DailyWageFormState extends State<_DailyWageForm> {
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: AppColors.border),
               ),
-              child: d.slipCount == 0
-                  ? const Text('No slips on this date. Enter the quintals weighed and paddy rate below.', style: muted)
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Weighed this day: ${d.buyingQuintals.toStringAsFixed(2)} qtl bought'
-                          '${d.avgBuyingRatePerKg > 0 ? ' @ avg ${AppFormat.rateKg(d.avgBuyingRatePerKg)}' : ''}'
-                          '${d.loadingKg > 0 ? ', ${d.loadingQuintals.toStringAsFixed(2)} qtl loaded' : ''}',
-                          style: muted,
-                        ),
-                        if (d.loadingKg > 0)
-                          CheckboxListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            value: _includeLoading,
-                            onChanged: (v) => setState(() {
-                              _includeLoading = v ?? false;
-                              _fillFromDay();
-                            }),
-                            title: const Text('Also count loading weighed', style: TextStyle(fontSize: 13)),
-                          ),
-                      ],
-                    ),
+              child: d.isEmpty
+                  ? const Text('No buying slips on this date. Enter the purchase amount below.', style: muted)
+                  : EarningBreakdown(controller: widget.controller, earning: d),
             ),
+            if (_alreadySaved > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                '${AppFormat.currency(_alreadySaved)} wage is already saved for this date. Saving again adds to it.',
+                style: const TextStyle(color: AppColors.negative, fontWeight: FontWeight.w600),
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   flex: 3,
                   child: TextField(
-                    controller: _qtl,
+                    controller: _purchase,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Quintals', suffixText: 'qtl'),
+                    decoration: const InputDecoration(labelText: 'Purchase amount', prefixText: '₹ '),
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
@@ -420,19 +408,9 @@ class _DailyWageFormState extends State<_DailyWageForm> {
                 Expanded(
                   flex: 2,
                   child: TextField(
-                    controller: _kgPerQtl,
+                    controller: _percent,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Kg / qtl', suffixText: 'kg'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _rate,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Paddy rate', prefixText: '₹ ', suffixText: '/kg'),
+                    decoration: const InputDecoration(labelText: 'Labour', suffixText: '%'),
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
@@ -474,23 +452,14 @@ class _DailyWageFormState extends State<_DailyWageForm> {
               decoration: BoxDecoration(color: AppColors.amberLight, borderRadius: BorderRadius.circular(12)),
               child: Column(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '${_quintals.toStringAsFixed(2)} qtl × ${_clean(_kg)} kg = ${(_quintals * _kg).toStringAsFixed(2)} kg paddy',
-                          style: muted,
-                        ),
-                      ),
-                      Text('× ${AppFormat.rateKg(_rateKg)}', style: muted),
-                    ],
-                  ),
+                  Text('${AppFormat.percent(_pct)} of ${AppFormat.currency(_base)} purchase', style: muted),
                   const Divider(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Total Labour Wage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                      const Expanded(
+                        child: Text('Total Labour Wage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                      ),
                       Text(
                         AppFormat.currency(_total, decimals: true),
                         style: const TextStyle(

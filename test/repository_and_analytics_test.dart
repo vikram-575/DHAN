@@ -5,6 +5,7 @@ import 'package:dhan_manager/data/services/database_service.dart';
 import 'package:dhan_manager/domain/models/analytics.dart';
 import 'package:dhan_manager/domain/models/app_settings.dart';
 import 'package:dhan_manager/domain/models/labour.dart';
+import 'package:dhan_manager/domain/models/labour_earning.dart';
 import 'package:dhan_manager/domain/models/paddy_transaction.dart';
 import 'package:dhan_manager/domain/models/paddy_variety.dart';
 import 'package:dhan_manager/domain/models/party.dart';
@@ -382,14 +383,6 @@ void main() {
     expect(round.defaultLabourKgPerBag, 0.3);
   });
 
-  test('labour wage: 100 qtl weighed x 1.5 kg x Rs 22/kg = Rs 3,300', () {
-    expect(
-      LabourWage.calculate(quintals: 100, kgPerQuintal: 1.5, paddyRatePerKg: 22),
-      closeTo(3300, 1e-9),
-    );
-    expect(LabourWage.calculate(quintals: 0, kgPerQuintal: 1.5, paddyRatePerKg: 22), 0);
-  });
-
   test('daily weighing, labour wages, payments and dues are stored and summed', () async {
     final day = DateTime(2026, 12, 21, 11);
     final varietyId = await repo.saveVariety(const PaddyVariety(id: 0, name: 'Labour Test', defaultBagWeightKg: 40));
@@ -413,17 +406,17 @@ void main() {
       ));
     }
     var snap = await repo.loadSnapshot();
-    final weigh = DhanRepository.computeDailyWeighing(day: DateTime(2026, 12, 21), transactions: snap.transactions);
-    expect(weigh.buyingQuintals, closeTo(30, 1e-9));
-    expect(weigh.avgBuyingRatePerKg, closeTo((2010 * 22 + 990 * 25) / 3000, 1e-9));
-    expect(DhanRepository.computeDailyWeighing(day: DateTime(2026, 12, 20), transactions: snap.transactions).slipCount, 0);
+    // Labour earns 1.2% of the day's purchase: 2010 x 22 + 990 x 25 = 68,970.
+    final days = LabourEarning.byDay(snap.transactions, 1.2);
+    expect(days.keys, [DateTime(2026, 12, 21)]);
+    expect(days.values.single.purchaseAmount, closeTo(68970, 1e-6));
+    expect(days.values.single.earned, closeTo(827.64, 1e-6));
 
     final ramu = await repo.saveLabourer(Labourer(id: 0, name: 'Ramu', phone: '9876543210', village: 'Rampur', createdAt: day));
     final shyam = await repo.saveLabourer(
       Labourer(id: 0, name: 'Shyam', village: 'Rampur', openingDue: 500, createdAt: day),
     );
-    final wage = LabourWage.calculate(quintals: 30, kgPerQuintal: 1.5, paddyRatePerKg: 23);
-    expect(wage, closeTo(1035, 1e-9));
+    const wage = 1035.0;
     // Split equally between two labourers; Ramu paid the same day, Shyam not.
     for (final id in [ramu, shyam]) {
       await repo.saveLabourWage(LabourWage(

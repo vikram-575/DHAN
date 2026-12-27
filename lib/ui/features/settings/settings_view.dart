@@ -28,7 +28,7 @@ class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _dhaltaCtrl;
   late final TextEditingController _labourCtrl;
   late final TextEditingController _payDaysCtrl;
-  late final TextEditingController _labourKgCtrl;
+  late final TextEditingController _labourEarnCtrl;
   late final TextEditingController _labourPctCtrl;
   bool _busy = false;
 
@@ -44,7 +44,7 @@ class _SettingsViewState extends State<SettingsView> {
     _dhaltaCtrl = TextEditingController();
     _labourCtrl = TextEditingController();
     _payDaysCtrl = TextEditingController();
-    _labourKgCtrl = TextEditingController();
+    _labourEarnCtrl = TextEditingController();
     _labourPctCtrl = TextEditingController();
     _fillWeighingDefaults(s);
   }
@@ -56,13 +56,13 @@ class _SettingsViewState extends State<SettingsView> {
     _dhaltaCtrl.text = _grams(s.defaultDhaltaKgPerBag);
     _labourCtrl.text = _grams(s.defaultLabourKgPerBag);
     _payDaysCtrl.text = s.defaultPaymentDays.toString();
-    _labourKgCtrl.text = s.labourKgPerQuintal.toString();
+    _labourEarnCtrl.text = s.labourEarningPercent.toString();
     _labourPctCtrl.text = s.buyingLabourPercent.toString();
   }
 
   @override
   void dispose() {
-    for (final c in [_businessCtrl, _ownerCtrl, _phoneCtrl, _addressCtrl, _bardanaCtrl, _dhaltaCtrl, _labourCtrl, _payDaysCtrl, _labourKgCtrl, _labourPctCtrl]) {
+    for (final c in [_businessCtrl, _ownerCtrl, _phoneCtrl, _addressCtrl, _bardanaCtrl, _dhaltaCtrl, _labourCtrl, _payDaysCtrl, _labourEarnCtrl, _labourPctCtrl]) {
       c.dispose();
     }
     super.dispose();
@@ -85,7 +85,7 @@ class _SettingsViewState extends State<SettingsView> {
       defaultDhaltaKgPerBag: AppFormat.parseDouble(_dhaltaCtrl.text, fallback: 200).clamp(0.0, 10000.0) / 1000.0,
       defaultLabourKgPerBag: AppFormat.parseDouble(_labourCtrl.text, fallback: 300).clamp(0.0, 10000.0) / 1000.0,
       defaultPaymentDays: AppFormat.parseInt(_payDaysCtrl.text, fallback: 15).clamp(0, 365),
-      labourKgPerQuintal: AppFormat.parseDouble(_labourKgCtrl.text, fallback: 1.5).clamp(0.0, 20.0),
+      labourEarningPercent: AppFormat.parseDouble(_labourEarnCtrl.text, fallback: 1.2).clamp(0.0, 20.0),
       buyingLabourPercent: AppFormat.parseDouble(_labourPctCtrl.text, fallback: 1.5).clamp(0.0, 20.0),
     );
     await widget.controller.saveSettings(s);
@@ -235,12 +235,12 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       const SizedBox(height: 12),
                       TextField(
-                        controller: _labourKgCtrl,
+                        controller: _labourEarnCtrl,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
-                          labelText: 'Daily labour wage',
-                          suffixText: 'kg paddy per quintal weighed',
-                          helperText: 'Wage = quintals weighed × this × paddy price',
+                          labelText: 'Labour earning',
+                          suffixText: '% of purchase',
+                          helperText: 'Labour page adds this % of each day\'s purchase amount',
                         ),
                       ),
                       const SizedBox(height: 12),

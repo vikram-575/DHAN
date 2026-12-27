@@ -63,6 +63,9 @@ class AppFormat {
   /// 40 -> "40", 35.2 -> "35.2": never rounds a bag weight to whole kilos.
   static String bagWeight(double kg) => kg.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
 
+  /// 1.2 -> "1.2%"
+  static String percent(double p) => '${bagWeight(p)}%';
+
   static String bags(int count, {bool withUnit = true}) {
     final txt = _intFmt.format(count);
     if (!withUnit) return txt;

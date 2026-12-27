@@ -3,11 +3,13 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../../data/services/export_service.dart';
 import '../../../domain/models/labour.dart';
+import '../../../domain/models/labour_earning.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_cards.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
+import 'earning_breakdown.dart';
 import 'labour_dialogs.dart';
 import 'labourer_detail_view.dart';
 
@@ -18,31 +20,32 @@ class LabourView extends StatelessWidget {
 
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  Future<void> _exportRegister(BuildContext context, List<LabourWage> wages) async {
+  Future<void> _exportRegister(BuildContext context, List<DateTime> days, Map<DateTime, LabourEarning> earnings) async {
     final rows = [
-      for (final w in wages)
-        [
-          AppFormat.date(w.date),
-          controller.labourerName(w.labourerId),
-          w.quintals.toStringAsFixed(2),
-          w.kgPerQuintal.toString(),
-          w.wageKg.toStringAsFixed(2),
-          w.paddyRatePerKg.toStringAsFixed(2),
-          w.amount.toStringAsFixed(0),
-        ],
+      for (final d in days)
+        for (final v in earnings[d]?.varieties ?? const <VarietyEarning>[])
+          [
+            AppFormat.date(d),
+            controller.varietyName(v.varietyId),
+            v.quintals.toStringAsFixed(2),
+            (v.avgRatePerKg * 100).toStringAsFixed(0),
+            v.purchaseAmount.toStringAsFixed(0),
+            AppFormat.percent(v.percent),
+            v.earned.toStringAsFixed(2),
+          ],
     ];
-    final total = wages.fold<double>(0, (s, w) => s + w.amount);
+    final total = earnings.values.fold<double>(0, (s, e) => s + e.earned);
     try {
       await ExportService.shareTablePdf(
-        title: 'Labour Wage Register',
-        subtitle: '${wages.length} entries • printed ${AppFormat.date(DateTime.now())}',
-        headers: const ['Date', 'Labourer', 'Qtl', 'Kg/qtl', 'Wage kg', 'Rate Rs/kg', 'Wage Rs'],
+        title: 'Labour Earning Register',
+        subtitle: '${days.length} days • printed ${AppFormat.date(DateTime.now())}',
+        headers: const ['Date', 'Variety', 'Qtl', 'Avg Rs/qtl', 'Purchase Rs', 'Labour %', 'Labour Rs'],
         rows: rows,
         settings: controller.settings,
         filePrefix: 'labour_register',
         footerLines: [
-          'Total wages: Rs ${total.toStringAsFixed(0)}',
-          'Pending to pay: Rs ${controller.totalLabourDue.toStringAsFixed(0)}',
+          'Total labour earned: Rs ${total.toStringAsFixed(2)}',
+          'Saved wages still to pay: Rs ${controller.totalLabourDue.toStringAsFixed(0)}',
         ],
         cellAlignments: const {
           2: pw.Alignment.centerRight,
@@ -60,21 +63,20 @@ class LabourView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final today = _day(DateTime.now());
-    final todayWeigh = controller.dailyWeighing(today);
-    final todayWages = controller.labourWages.where((w) => _day(w.date) == today).toList();
-    final todayWageTotal = todayWages.fold<double>(0, (s, w) => s + w.amount);
-    final suggested = LabourWage.calculate(
-      quintals: todayWeigh.buyingQuintals,
-      kgPerQuintal: controller.settings.labourKgPerQuintal,
-      paddyRatePerKg: todayWeigh.avgBuyingRatePerKg,
+    final percent = AppFormat.percent(controller.settings.labourEarningPercent);
+    final earnings = controller.labourEarningsByDay;
+    final todayEarning = controller.labourEarningOn(today);
+    final month = LabourEarning.fromSlips(
+      controller.transactions.where((t) => t.date.year == today.year && t.date.month == today.month),
+      controller.settings.labourEarningPercent,
     );
-
+    final todayWages = controller.labourWages.where((w) => _day(w.date) == today).toList();
     // Group wages by day for the register.
     final byDay = <DateTime, List<LabourWage>>{};
     for (final w in controller.labourWages) {
       byDay.putIfAbsent(_day(w.date), () => []).add(w);
     }
-    final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
+    final days = {...earnings.keys, ...byDay.keys}.toList()..sort((a, b) => b.compareTo(a));
     final summaries = List<LabourerSummary>.from(controller.labourerSummaries)
       ..sort((a, b) => b.due.compareTo(a.due));
 
@@ -90,7 +92,7 @@ class LabourView extends StatelessWidget {
                   child: MetricCard(
                     title: 'Labour Due',
                     value: AppFormat.currency(controller.totalLabourDue),
-                    subtitle: 'Wages not yet paid',
+                    subtitle: 'Saved wages not yet paid',
                     icon: Icons.engineering_outlined,
                     accentColor: AppColors.negative,
                     tintColor: AppColors.negativeLight,
@@ -99,13 +101,11 @@ class LabourView extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: MetricCard(
-                    title: "Today's Wage",
-                    value: todayWages.isNotEmpty ? AppFormat.currency(todayWageTotal) : AppFormat.currency(suggested),
-                    subtitle: todayWages.isNotEmpty
-                        ? 'Entered • ${todayWages.length} labourer${todayWages.length == 1 ? '' : 's'}'
-                        : todayWeigh.buyingKg > 0
-                            ? 'Not entered • ${todayWeigh.buyingQuintals.toStringAsFixed(1)} qtl weighed'
-                            : 'No paddy weighed today',
+                    title: "Today's Labour",
+                    value: AppFormat.currency(todayEarning.earned),
+                    subtitle: todayEarning.isEmpty
+                        ? 'No paddy bought today'
+                        : '$percent of ${AppFormat.currency(todayEarning.purchaseAmount)}',
                     icon: Icons.today_outlined,
                     accentColor: AppColors.amber,
                     tintColor: AppColors.amberLight,
@@ -126,8 +126,8 @@ class LabourView extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Wage = quintals weighed × ${controller.settings.labourKgPerQuintal} kg paddy × paddy price. '
-                      'Change the kg per quintal in Settings.',
+                      'Labour earns $percent of each day\'s purchase amount (payable weight × rate). '
+                      'It is added by itself from the buying slips. Change the % in Settings.',
                       style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
                     ),
                   ),
@@ -158,6 +158,44 @@ class LabourView extends StatelessWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 18),
+            SectionHeader(
+              title: 'Labour by Day & Variety',
+              actionLabel: earnings.isEmpty ? null : 'Print PDF',
+              onAction: earnings.isEmpty ? null : () => _exportRegister(context, days, earnings),
+            ),
+            const SizedBox(height: 10),
+            if (days.isEmpty)
+              const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Labour appears here by itself when you save a buying slip.',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                ),
+              )
+            else
+              for (final (i, d) in days.take(30).indexed)
+                _DayCard(
+                  key: ValueKey(d),
+                  controller: controller,
+                  day: d,
+                  earning: controller.labourEarningOn(d),
+                  wages: byDay[d] ?? const [],
+                  open: i == 0,
+                ),
+            if (!month.isEmpty) ...[
+              const SizedBox(height: 18),
+              const SectionHeader(title: 'This Month by Variety'),
+              const SizedBox(height: 10),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: EarningBreakdown(controller: controller, earning: month),
+                ),
+              ),
+            ],
             const SizedBox(height: 18),
             const SectionHeader(title: 'Labourers'),
             const SizedBox(height: 10),
@@ -226,27 +264,6 @@ class LabourView extends StatelessWidget {
                   ],
                 ),
               ),
-            const SizedBox(height: 18),
-            SectionHeader(
-              title: 'Daily Wage Register',
-              actionLabel: controller.labourWages.isEmpty ? null : 'Print PDF',
-              onAction: controller.labourWages.isEmpty
-                  ? null
-                  : () => _exportRegister(context, controller.labourWages),
-            ),
-            const SizedBox(height: 10),
-            if (days.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'No wages entered yet. Use "Add Today\'s Wage" after the day\'s weighing.',
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                ),
-              )
-            else
-              for (final d in days.take(30)) _DayCard(controller: controller, day: d, wages: byDay[d]!),
           ],
         ),
       ),
@@ -255,20 +272,28 @@ class LabourView extends StatelessWidget {
 }
 
 class _DayCard extends StatelessWidget {
-  const _DayCard({required this.controller, required this.day, required this.wages});
+  const _DayCard({
+    super.key,
+    required this.controller,
+    required this.day,
+    required this.earning,
+    required this.wages,
+    required this.open,
+  });
   final AppController controller;
   final DateTime day;
+  final LabourEarning earning;
   final List<LabourWage> wages;
+  final bool open;
 
   @override
   Widget build(BuildContext context) {
-    final qtl = wages.fold<double>(0, (s, w) => s + w.quintals);
-    final kg = wages.fold<double>(0, (s, w) => s + w.wageKg);
-    final total = wages.fold<double>(0, (s, w) => s + w.amount);
+    final saved = wages.fold<double>(0, (s, w) => s + w.amount);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ExpansionTile(
         shape: const Border(),
+        initiallyExpanded: open,
         title: Row(
           children: [
             Expanded(
@@ -280,22 +305,41 @@ class _DayCard extends StatelessWidget {
               ),
             ),
             Text(
-              AppFormat.currency(total),
+              AppFormat.currency(earning.isEmpty ? saved : earning.earned),
               style: const TextStyle(fontWeight: FontWeight.w800, fontFeatures: tabularNums),
             ),
           ],
         ),
         subtitle: Text(
-          '${qtl.toStringAsFixed(2)} qtl weighed • ${kg.toStringAsFixed(2)} kg paddy wage • ${wages.length} labourer${wages.length == 1 ? '' : 's'}',
+          [
+            if (!earning.isEmpty) '${AppFormat.percent(earning.percent)} of ${AppFormat.currency(earning.purchaseAmount)}',
+            wages.isEmpty ? 'Wage not saved yet' : 'Wage saved ${AppFormat.currency(saved)}',
+          ].join(' • '),
           style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
         ),
         children: [
+          if (!earning.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: EarningBreakdown(controller: controller, earning: earning),
+            ),
+          if (wages.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: OutlinedButton.icon(
+                onPressed: () => controller.labourers.isEmpty
+                    ? showLabourerFormSheet(context, controller)
+                    : showDailyWageSheet(context, controller, date: day),
+                icon: const Icon(Icons.add_task_outlined, size: 18),
+                label: Text(controller.labourers.isEmpty ? 'Add a labourer to save this wage' : 'Save wage for this day'),
+              ),
+            ),
           for (final w in wages)
             ListTile(
               dense: true,
               title: Text(controller.labourerName(w.labourerId), style: const TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
-                '${w.quintals.toStringAsFixed(2)} qtl × ${w.kgPerQuintal} kg × ${AppFormat.rateKg(w.paddyRatePerKg)}'
+                '${AppFormat.percent(w.percent)} of ${AppFormat.currency(w.purchaseAmount)}'
                 '${w.notes.isNotEmpty ? ' • ${w.notes}' : ''}',
                 style: const TextStyle(fontSize: 12),
               ),

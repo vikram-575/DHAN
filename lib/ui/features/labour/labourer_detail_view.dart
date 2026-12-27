@@ -63,8 +63,8 @@ List<LabourLedgerLine> buildLabourLedger(
       due += w.amount;
       lines.add(LabourLedgerLine(
         date: date,
-        title: 'Wage • ${w.quintals.toStringAsFixed(2)} qtl',
-        subtitle: '${w.wageKg.toStringAsFixed(2)} kg paddy @ ${AppFormat.rateKg(w.paddyRatePerKg)}'
+        title: w.quintals > 0 ? 'Wage • ${w.quintals.toStringAsFixed(2)} qtl' : 'Wage',
+        subtitle: '${AppFormat.percent(w.percent)} of ${AppFormat.currency(w.purchaseAmount)} purchase'
             '${w.notes.isNotEmpty ? ' • ${w.notes}' : ''}',
         wage: w.amount,
         paid: 0,
