@@ -67,11 +67,8 @@ class Labourer {
   );
 }
 
-/// One day's wage for one labourer: their share of the day's labour earning.
-///
-/// The stored numbers are kept so that quintals x kgPerQuintal x rate = amount.
-/// A % of the purchase amount is the same as that many kg of paddy per quintal,
-/// so [kgPerQuintal] holds the % (e.g. 1.2).
+/// One day's wage for one labourer: paid in the price of paddy, e.g.
+/// 1.5 kg of paddy per quintal they weighed.
 class LabourWage {
   const LabourWage({
     required this.id,
@@ -89,13 +86,13 @@ class LabourWage {
   final int labourerId;
   final DateTime date;
 
-  /// This labourer's share of the quintals bought that day.
+  /// Quintals of paddy this labourer weighed that day.
   final double quintals;
 
-  /// The labour % (same as kg of paddy per quintal).
+  /// Wage in kg of paddy for each quintal weighed (e.g. 1.5).
   final double kgPerQuintal;
 
-  /// Average purchase rate of the day.
+  /// Paddy price used to turn the kg wage into rupees.
   final double paddyRatePerKg;
 
   /// Wage in rupees.
@@ -103,10 +100,18 @@ class LabourWage {
   final String notes;
   final DateTime createdAt;
 
-  double get percent => kgPerQuintal;
+  /// Wage expressed in kg of paddy.
+  double get wageKg => quintals * kgPerQuintal;
 
-  /// The purchase amount this wage is a % of.
-  double get purchaseAmount => percent > 0 ? amount * 100 / percent : 0;
+  /// quintals x kg per quintal x paddy rate. E.g. 100 qtl x 1.5 kg x Rs 22 = Rs 3,300.
+  static double calculate({
+    required double quintals,
+    required double kgPerQuintal,
+    required double paddyRatePerKg,
+  }) {
+    if (quintals <= 0 || kgPerQuintal <= 0 || paddyRatePerKg <= 0) return 0.0;
+    return quintals * kgPerQuintal * paddyRatePerKg;
+  }
 
   LabourWage copyWith({int? id}) => LabourWage(
     id: id ?? this.id,
@@ -216,4 +221,29 @@ class LabourerSummary {
 
   /// Amount we still owe (positive) or advance given (negative).
   double get due => labourer.openingDue + totalWages - totalPaid;
+}
+
+/// Paddy weighed on one day, to suggest that day's labour wage.
+class DailyWeighing {
+  const DailyWeighing({
+    required this.date,
+    required this.buyingKg,
+    required this.buyingAmountBase,
+    required this.loadingKg,
+    required this.slipCount,
+  });
+
+  final DateTime date;
+
+  /// Gross kg weighed on buying slips (bags as weighed on the kanta).
+  final double buyingKg;
+
+  /// Sum of gross kg x rate, for a weighted average buying rate.
+  final double buyingAmountBase;
+  final double loadingKg;
+  final int slipCount;
+
+  double get buyingQuintals => buyingKg / 100.0;
+  double get loadingQuintals => loadingKg / 100.0;
+  double get avgBuyingRatePerKg => buyingKg > 0 ? buyingAmountBase / buyingKg : 0.0;
 }

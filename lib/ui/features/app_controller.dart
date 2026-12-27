@@ -4,7 +4,6 @@ import '../../data/repositories/dhan_repository.dart';
 import '../../domain/models/analytics.dart';
 import '../../domain/models/app_settings.dart';
 import '../../domain/models/labour.dart';
-import '../../domain/models/labour_earning.dart';
 import '../../domain/models/paddy_transaction.dart';
 import '../../domain/models/paddy_variety.dart';
 import '../../domain/models/party.dart';
@@ -290,13 +289,9 @@ class AppController extends ChangeNotifier {
   double get totalLabourDue =>
       _labourerSummaries.fold(0.0, (sum, s) => s.due > 0 ? sum + s.due : sum);
 
-  /// Labour's % of every day's purchase, worked out from the buying slips.
-  Map<DateTime, LabourEarning> get labourEarningsByDay =>
-      LabourEarning.byDay(_transactions, _settings.labourEarningPercent);
-
-  LabourEarning labourEarningOn(DateTime day) =>
-      labourEarningsByDay[DateTime(day.year, day.month, day.day)] ??
-      LabourEarning(percent: _settings.labourEarningPercent, varieties: const []);
+  /// Paddy weighed on a day, used to suggest the labour wage.
+  DailyWeighing dailyWeighing(DateTime day) =>
+      DhanRepository.computeDailyWeighing(day: day, transactions: _transactions);
 
   Future<int> saveLabourer(Labourer labourer) async {
     final id = await _repository.saveLabourer(labourer);

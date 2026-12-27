@@ -9,7 +9,7 @@ class AppSettings {
     this.defaultDhaltaKgPerBag = 0.2,
     this.defaultLabourKgPerBag = 0.3,
     this.defaultPaymentDays = 15,
-    this.labourEarningPercent = 1.2,
+    this.labourKgPerQuintal = 1.5,
     this.buyingLabourPercent = 1.5,
   });
 
@@ -30,8 +30,8 @@ class AppSettings {
   /// Default days after purchase by which the farmer is paid.
   final int defaultPaymentDays;
 
-  /// Labour earning: % of each day's purchase amount.
-  final double labourEarningPercent;
+  /// Labour wage: kg of paddy (at the day's price) per quintal weighed.
+  final double labourKgPerQuintal;
 
   /// % of the farmer's amount deducted on every buying bill for labour.
   final double buyingLabourPercent;
@@ -48,7 +48,7 @@ class AppSettings {
     double? defaultDhaltaKgPerBag,
     double? defaultLabourKgPerBag,
     int? defaultPaymentDays,
-    double? labourEarningPercent,
+    double? labourKgPerQuintal,
     double? buyingLabourPercent,
   }) {
     return AppSettings(
@@ -61,7 +61,7 @@ class AppSettings {
       defaultDhaltaKgPerBag: defaultDhaltaKgPerBag ?? this.defaultDhaltaKgPerBag,
       defaultLabourKgPerBag: defaultLabourKgPerBag ?? this.defaultLabourKgPerBag,
       defaultPaymentDays: defaultPaymentDays ?? this.defaultPaymentDays,
-      labourEarningPercent: labourEarningPercent ?? this.labourEarningPercent,
+      labourKgPerQuintal: labourKgPerQuintal ?? this.labourKgPerQuintal,
       buyingLabourPercent: buyingLabourPercent ?? this.buyingLabourPercent,
     );
   }
@@ -76,7 +76,7 @@ class AppSettings {
     'default_dhalta_kg_per_bag': defaultDhaltaKgPerBag.toString(),
     'default_labour_kg_per_bag': defaultLabourKgPerBag.toString(),
     'default_payment_days': defaultPaymentDays.toString(),
-    'labour_earning_percent': labourEarningPercent.toString(),
+    'labour_kg_per_quintal': labourKgPerQuintal.toString(),
     'buying_labour_percent': buyingLabourPercent.toString(),
   };
 
@@ -92,7 +92,7 @@ class AppSettings {
     defaultDhaltaKgPerBag: double.tryParse(map['default_dhalta_kg_per_bag'] ?? '') ?? 0.2,
     defaultLabourKgPerBag: double.tryParse(map['default_labour_kg_per_bag'] ?? '') ?? 0.3,
     defaultPaymentDays: int.tryParse(map['default_payment_days'] ?? '') ?? 15,
-    labourEarningPercent: double.tryParse(map['labour_earning_percent'] ?? '') ?? 1.2,
+    labourKgPerQuintal: double.tryParse(map['labour_kg_per_quintal'] ?? '') ?? 1.5,
     buyingLabourPercent: double.tryParse(map['buying_labour_percent'] ?? '') ?? 1.5,
   );
 }

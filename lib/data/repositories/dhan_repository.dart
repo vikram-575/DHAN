@@ -296,6 +296,29 @@ abstract class DhanRepository {
     }).toList();
   }
 
+  /// Paddy weighed on [day] from buying and loading slips (gross kanta weight).
+  static DailyWeighing computeDailyWeighing({required DateTime day, required List<PaddyTransaction> transactions}) {
+    var buyKg = 0.0, base = 0.0, loadKg = 0.0;
+    var count = 0;
+    for (final t in transactions) {
+      if (t.date.year != day.year || t.date.month != day.month || t.date.day != day.day) continue;
+      count += 1;
+      if (t.type == TransactionType.buying) {
+        buyKg += t.grossWeightKg;
+        base += t.grossWeightKg * t.ratePerKg;
+      } else {
+        loadKg += t.grossWeightKg;
+      }
+    }
+    return DailyWeighing(
+      date: DateTime(day.year, day.month, day.day),
+      buyingKg: buyKg,
+      buyingAmountBase: base,
+      loadingKg: loadKg,
+      slipCount: count,
+    );
+  }
+
   /// For every party with an outstanding balance, finds the slips that are
   /// still unpaid (payments are assumed to clear the oldest slips first) and
   /// returns the earliest promised payment date among them. Slips without a
