@@ -9,6 +9,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_cards.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
+import 'delete_party_dialog.dart';
 import 'party_detail_view.dart';
 import 'party_dialogs.dart';
 
@@ -24,6 +25,7 @@ class FarmerListView extends StatefulWidget {
 class _FarmerListViewState extends State<FarmerListView> {
   final _searchCtrl = TextEditingController();
   String? _village; // null = all villages
+  bool _noRecordOnly = false;
 
   @override
   void dispose() {
@@ -49,6 +51,7 @@ class _FarmerListViewState extends State<FarmerListView> {
     final q = _searchCtrl.text.trim().toLowerCase();
     final list = _allFarmers.where((s) {
       final p = s.party;
+      if (_noRecordOnly && s.hasRecords) return false;
       if (_village != null && _villageLabel(p) != _village) return false;
       if (q.isEmpty) return true;
       return '${p.name} ${p.village} ${p.phone}'.toLowerCase().contains(q);
@@ -115,6 +118,7 @@ class _FarmerListViewState extends State<FarmerListView> {
         final items = _filtered;
         final villages = _villages;
         if (_village != null && !villages.contains(_village)) _village = null;
+        final noRecord = _allFarmers.where((s) => !s.hasRecords).length;
         final withoutMobile = items.where((s) => s.party.phone.trim().isEmpty).length;
 
         return Scaffold(
@@ -166,6 +170,14 @@ class _FarmerListViewState extends State<FarmerListView> {
                                 selected: _village == null,
                                 onSelected: (_) => setState(() => _village = null),
                               ),
+                              if (noRecord > 0 || _noRecordOnly) ...[
+                                const SizedBox(width: 6),
+                                FilterChip(
+                                  label: Text('No records ($noRecord)'),
+                                  selected: _noRecordOnly,
+                                  onSelected: (v) => setState(() => _noRecordOnly = v),
+                                ),
+                              ],
                               for (final v in villages) ...[
                                 const SizedBox(width: 6),
                                 ChoiceChip(
@@ -186,9 +198,11 @@ class _FarmerListViewState extends State<FarmerListView> {
                             ),
                             if (withoutMobile > 0) ...[
                               const SizedBox(width: 8),
-                              Text(
-                                '• $withoutMobile without mobile no.',
-                                style: const TextStyle(fontSize: 12, color: AppColors.amber, fontWeight: FontWeight.w600),
+                              Expanded(
+                                child: Text(
+                                  '• $withoutMobile without mobile no.',
+                                  style: const TextStyle(fontSize: 12, color: AppColors.amber, fontWeight: FontWeight.w600),
+                                ),
                               ),
                             ],
                           ],
@@ -237,6 +251,9 @@ class _FarmerListViewState extends State<FarmerListView> {
                                 widget.controller,
                                 existing: items[i].party,
                               ),
+                              onDelete: items[i].hasRecords
+                                  ? null
+                                  : () => deletePartyWithConfirm(context, widget.controller, items[i].party),
                             ),
                           ),
                   ),
@@ -256,12 +273,16 @@ class _FarmerTile extends StatelessWidget {
     required this.summary,
     required this.onOpen,
     required this.onEdit,
+    required this.onDelete,
   });
 
   final int index;
   final PartySummary summary;
   final VoidCallback onOpen;
   final VoidCallback onEdit;
+
+  /// Null for a farmer with records, who cannot be deleted.
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -340,9 +361,17 @@ class _FarmerTile extends StatelessWidget {
               ),
               IconButton(
                 tooltip: 'Edit farmer',
+                visualDensity: VisualDensity.compact,
                 onPressed: onEdit,
                 icon: const Icon(Icons.edit_outlined, size: 18),
               ),
+              if (onDelete != null)
+                IconButton(
+                  tooltip: 'Delete farmer',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onDelete,
+                  icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.negative),
+                ),
             ],
           ),
         ),

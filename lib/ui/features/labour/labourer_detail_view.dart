@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
 import 'labour_dialogs.dart';
+import 'wage_parts_editor.dart';
 
 /// One line in a labourer's khata.
 class LabourLedgerLine {
@@ -63,9 +64,8 @@ List<LabourLedgerLine> buildLabourLedger(
       due += w.amount;
       lines.add(LabourLedgerLine(
         date: date,
-        title: 'Wage • ${w.quintals.toStringAsFixed(2)} qtl',
-        subtitle: '${w.wageKg.toStringAsFixed(2)} kg paddy @ ${AppFormat.rateKg(w.paddyRatePerKg)}'
-            '${w.notes.isNotEmpty ? ' • ${w.notes}' : ''}',
+        title: w.quintals > 0 ? 'Wage • ${w.quintals.toStringAsFixed(2)} qtl' : 'Wage',
+        subtitle: describeWage(w),
         wage: w.amount,
         paid: 0,
         runningDue: due,
@@ -106,7 +106,10 @@ class LabourerDetailView extends StatelessWidget {
           for (final l in lines)
             [
               AppFormat.date(l.date),
-              '${l.title}${l.subtitle.isNotEmpty ? ' - ${l.subtitle}' : ''}',
+              '${l.title}${l.subtitle.isNotEmpty ? ' - ${l.subtitle}' : ''}'
+                  .replaceAll('₹', 'Rs ')
+                  .replaceAll('×', 'x')
+                  .replaceAll('•', '-'),
               l.wage > 0 ? l.wage.toStringAsFixed(0) : '',
               l.paid > 0 ? l.paid.toStringAsFixed(0) : '',
               l.runningDue.toStringAsFixed(0),

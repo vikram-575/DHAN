@@ -3,6 +3,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../../../data/services/export_service.dart';
 import '../../../domain/models/labour.dart';
+import '../../../domain/models/wage_part.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/app_cards.dart';
@@ -10,6 +11,7 @@ import '../../core/widgets/confirm_dialog.dart';
 import '../app_controller.dart';
 import 'labour_dialogs.dart';
 import 'labourer_detail_view.dart';
+import 'wage_parts_editor.dart';
 
 /// Labour tab: labourers, dues, and the day-by-day wage register.
 class LabourView extends StatelessWidget {
@@ -29,6 +31,7 @@ class LabourView extends StatelessWidget {
           w.wageKg.toStringAsFixed(2),
           w.paddyRatePerKg.toStringAsFixed(2),
           w.amount.toStringAsFixed(0),
+          w.parts.where((p) => p.type != WagePartType.paddy).map(describeWagePart).join(', ').replaceAll('₹', 'Rs ').replaceAll('×', 'x'),
         ],
     ];
     final total = wages.fold<double>(0, (s, w) => s + w.amount);
@@ -36,7 +39,7 @@ class LabourView extends StatelessWidget {
       await ExportService.shareTablePdf(
         title: 'Labour Wage Register',
         subtitle: '${wages.length} entries • printed ${AppFormat.date(DateTime.now())}',
-        headers: const ['Date', 'Labourer', 'Qtl', 'Kg/qtl', 'Wage kg', 'Rate Rs/kg', 'Wage Rs'],
+        headers: const ['Date', 'Labourer', 'Qtl', 'Kg/qtl', 'Wage kg', 'Rate Rs/kg', 'Wage Rs', 'Loading / other'],
         rows: rows,
         settings: controller.settings,
         filePrefix: 'labour_register',
@@ -102,7 +105,7 @@ class LabourView extends StatelessWidget {
                     title: "Today's Wage",
                     value: todayWages.isNotEmpty ? AppFormat.currency(todayWageTotal) : AppFormat.currency(suggested),
                     subtitle: todayWages.isNotEmpty
-                        ? 'Entered • ${todayWages.length} labourer${todayWages.length == 1 ? '' : 's'}'
+                        ? 'Entered for today'
                         : todayWeigh.buyingKg > 0
                             ? 'Not entered • ${todayWeigh.buyingQuintals.toStringAsFixed(1)} qtl weighed'
                             : 'No paddy weighed today',
@@ -126,8 +129,7 @@ class LabourView extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Wage = quintals weighed × ${controller.settings.labourKgPerQuintal} kg paddy × paddy price. '
-                      'Change the kg per quintal in Settings.',
+                      'Wage = paddy of each variety (quintals × kg × price) + loading (bori × ₹ per bori) + other amounts.',
                       style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
                     ),
                   ),
@@ -265,6 +267,7 @@ class _DayCard extends StatelessWidget {
     final qtl = wages.fold<double>(0, (s, w) => s + w.quintals);
     final kg = wages.fold<double>(0, (s, w) => s + w.wageKg);
     final total = wages.fold<double>(0, (s, w) => s + w.amount);
+    final people = wages.map((w) => w.labourerId).toSet().length;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ExpansionTile(
@@ -286,7 +289,10 @@ class _DayCard extends StatelessWidget {
           ],
         ),
         subtitle: Text(
-          '${qtl.toStringAsFixed(2)} qtl weighed • ${kg.toStringAsFixed(2)} kg paddy wage • ${wages.length} labourer${wages.length == 1 ? '' : 's'}',
+          [
+            if (qtl > 0) '${qtl.toStringAsFixed(2)} qtl weighed • ${kg.toStringAsFixed(2)} kg paddy wage',
+            '$people labourer${people == 1 ? '' : 's'}',
+          ].join(' • '),
           style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
         ),
         children: [
@@ -295,8 +301,7 @@ class _DayCard extends StatelessWidget {
               dense: true,
               title: Text(controller.labourerName(w.labourerId), style: const TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
-                '${w.quintals.toStringAsFixed(2)} qtl × ${w.kgPerQuintal} kg × ${AppFormat.rateKg(w.paddyRatePerKg)}'
-                '${w.notes.isNotEmpty ? ' • ${w.notes}' : ''}',
+                describeWage(w),
                 style: const TextStyle(fontSize: 12),
               ),
               trailing: Row(

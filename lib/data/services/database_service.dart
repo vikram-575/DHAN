@@ -5,7 +5,7 @@ class DatabaseService {
   DatabaseService({Database? testDatabase}) : _testDatabase = testDatabase;
 
   static const String _dbName = 'dhan_manager.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
 
   final Database? _testDatabase;
   Database? _database;
@@ -175,6 +175,7 @@ class DatabaseService {
         kg_per_quintal REAL NOT NULL DEFAULT 0.0,
         paddy_rate_per_kg REAL NOT NULL DEFAULT 0.0,
         amount REAL NOT NULL DEFAULT 0.0,
+        details TEXT NOT NULL DEFAULT '',
         notes TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         FOREIGN KEY (labourer_id) REFERENCES labourers (id) ON DELETE RESTRICT
@@ -218,6 +219,8 @@ class DatabaseService {
     }
     if (oldVersion < 3) {
       await _createLabourTables(db);
+    } else if (oldVersion < 6) {
+      await db.execute("ALTER TABLE labour_wages ADD COLUMN details TEXT NOT NULL DEFAULT ''");
     }
   }
 

@@ -4,7 +4,9 @@ import '../../../domain/models/labour.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/confirm_dialog.dart';
+import '../../../domain/models/wage_part.dart';
 import '../app_controller.dart';
+import 'wage_parts_editor.dart';
 
 String _clean(double v, {int digits = 2}) {
   if (v == v.roundToDouble()) return v.toStringAsFixed(0);
@@ -199,7 +201,7 @@ class _LabourerFormState extends State<_LabourerForm> {
 }
 
 // ---------------------------------------------------------------------------
-// Daily wage: quintals weighed x 1.5 kg x paddy rate
+// Daily wage: paddy by variety + loading per bori + other amounts
 // ---------------------------------------------------------------------------
 
 Future<void> showDailyWageSheet(
@@ -224,13 +226,16 @@ class _DailyWageForm extends StatefulWidget {
 }
 
 class _DailyWageFormState extends State<_DailyWageForm> {
-  final _qtl = TextEditingController();
-  final _kgPerQtl = TextEditingController();
-  final _rate = TextEditingController();
+  final List<WageRow> _rows = [];
+
+  /// Lines taken off the form; their boxes are cleaned up with it.
+  final List<WageRow> _removed = [];
+
+  /// Something was typed, so a new date must not replace it.
+  bool _touched = false;
   final _notes = TextEditingController();
   late DateTime _date;
   final Set<int> _selected = {};
-  bool _includeLoading = false;
   bool _paidNow = true;
   String _mode = 'Cash';
   bool _saving = false;
@@ -240,7 +245,6 @@ class _DailyWageFormState extends State<_DailyWageForm> {
     super.initState();
     final now = DateTime.now();
     _date = widget.initialDate ?? DateTime(now.year, now.month, now.day);
-    _kgPerQtl.text = _clean(widget.controller.settings.labourKgPerQuintal);
     final active = widget.controller.labourers.where((l) => l.isActive).toList();
     if (widget.preselectedLabourerId != null) {
       _selected.add(widget.preselectedLabourerId!);
@@ -252,34 +256,82 @@ class _DailyWageFormState extends State<_DailyWageForm> {
 
   @override
   void dispose() {
-    for (final c in [_qtl, _kgPerQtl, _rate, _notes]) {
-      c.dispose();
+    for (final r in [..._rows, ..._removed]) {
+      r.dispose();
     }
+    _notes.dispose();
     super.dispose();
   }
 
-  DailyWeighing get _day => widget.controller.dailyWeighing(_date);
+  List<WagePart> get _parts =>
+      _rows.map((r) => r.toPart(widget.controller)).where((p) => p.amount > 0).toList();
+  double get _total => _parts.fold(0, (sum, p) => sum + p.amount);
 
-  /// Suggest quintals and paddy rate from that day's slips.
-  void _fillFromDay() {
-    final d = _day;
-    final q = d.buyingQuintals + (_includeLoading ? d.loadingQuintals : 0);
-    _qtl.text = q > 0 ? _clean(q, digits: 2) : '';
-    _rate.text = d.avgBuyingRatePerKg > 0 ? _clean(d.avgBuyingRatePerKg, digits: 2) : _rate.text;
+  /// Wages already saved for this date, so a day is not entered twice.
+  double get _alreadySaved => widget.controller.labourWages
+      .where((w) => DateUtils.isSameDay(w.date, _date))
+      .fold(0, (sum, w) => sum + w.amount);
+
+  /// The last saved line of this kind for the variety (newest wage first).
+  WagePart? _last(WagePartType type, int? varietyId) {
+    for (final w in widget.controller.labourWages) {
+      for (final p in w.parts) {
+        if (p.type == type && p.varietyId == varietyId) return p;
+      }
+    }
+    return null;
   }
 
-  double get _quintals => AppFormat.parseDouble(_qtl.text);
-  double get _kg => AppFormat.parseDouble(_kgPerQtl.text);
-  double get _rateKg => AppFormat.parseDouble(_rate.text);
-  double get _total => LabourWage.calculate(quintals: _quintals, kgPerQuintal: _kg, paddyRatePerKg: _rateKg);
+  double _kgFor(int? varietyId) =>
+      _last(WagePartType.paddy, varietyId)?.kgPerQuintal ?? widget.controller.settings.labourKgPerQuintal;
+
+  double _boriRateFor(int? varietyId) => _last(WagePartType.loading, varietyId)?.rate ?? 0;
+
+  WageRow _newRow(WagePartType type, [WagePart? slip]) => WageRow(
+    type,
+    varietyId: slip?.varietyId,
+    quantity: slip?.quantity ?? 0,
+    kg: type == WagePartType.paddy ? _kgFor(slip?.varietyId) : 0,
+    rate: type == WagePartType.loading ? _boriRateFor(slip?.varietyId) : slip?.rate ?? 0,
+  );
+
+  /// Lines from that day's slips, and one empty line for each missing kind.
+  void _fillFromDay() {
+    if (_touched) return;
+    _removed.addAll(_rows);
+    _rows.clear();
+    final slips = WagePart.fromSlips(_date, widget.controller.transactions);
+    for (final type in WagePartType.values) {
+      final found = slips.where((p) => p.type == type);
+      _rows.addAll(found.isEmpty ? [_newRow(type)] : found.map((p) => _newRow(type, p)));
+    }
+  }
+
+  void _setVariety(WageRow r, int? id) => setState(() {
+    _touched = true;
+    final sameKg = AppFormat.parseDouble(r.kg.text) == _kgFor(r.varietyId);
+    r.varietyId = id;
+    if (r.type == WagePartType.paddy && sameKg) r.kg.text = AppFormat.bagWeight(_kgFor(id));
+    if (r.type == WagePartType.loading && r.rate.text.trim().isEmpty && _boriRateFor(id) > 0) {
+      r.rate.text = AppFormat.bagWeight(_boriRateFor(id));
+    }
+  });
 
   Future<void> _save() async {
     if (_selected.isEmpty) {
       showAppSnackBar(context, 'Select at least one labourer.', isError: true);
       return;
     }
-    if (_total <= 0) {
-      showAppSnackBar(context, 'Enter quintals weighed, kg per quintal and paddy rate.', isError: true);
+    for (final r in _rows) {
+      if (r.problem != null) {
+        showAppSnackBar(context, r.problem!, isError: true);
+        return;
+      }
+    }
+    final parts = _parts;
+    final total = _total;
+    if (total <= 0) {
+      showAppSnackBar(context, 'Enter paddy, loading or another amount.', isError: true);
       return;
     }
     setState(() => _saving = true);
@@ -293,14 +345,11 @@ class _DailyWageFormState extends State<_DailyWageForm> {
       ].where((s) => s.isNotEmpty).join(' • ');
       final wages = [
         for (final id in _selected)
-          LabourWage(
-            id: 0,
+          LabourWage.share(
+            parts: parts,
+            among: n,
             labourerId: id,
             date: when,
-            quintals: _quintals / n,
-            kgPerQuintal: _kg,
-            paddyRatePerKg: _rateKg,
-            amount: _total / n,
             notes: note,
             createdAt: now,
           ),
@@ -312,7 +361,7 @@ class _DailyWageFormState extends State<_DailyWageForm> {
             id: 0,
             labourerId: id,
             date: when,
-            amount: _total / n,
+            amount: total / n,
             mode: _mode,
             notes: 'Daily wage paid',
             createdAt: now,
@@ -323,7 +372,7 @@ class _DailyWageFormState extends State<_DailyWageForm> {
         Navigator.pop(context);
         showAppSnackBar(
           context,
-          'Wage ${AppFormat.currency(_total)} saved for ${AppFormat.date(_date)}${_paidNow ? ' (paid)' : ''}',
+          'Wage ${AppFormat.currency(total)} saved for ${AppFormat.date(_date)}${_paidNow ? ' (paid)' : ''}',
         );
       }
     } finally {
@@ -334,7 +383,8 @@ class _DailyWageFormState extends State<_DailyWageForm> {
   @override
   Widget build(BuildContext context) {
     final labourers = widget.controller.labourers.where((l) => l.isActive || _selected.contains(l.id)).toList();
-    final d = _day;
+    final hasSlips = WagePart.fromSlips(_date, widget.controller.transactions).isNotEmpty;
+    final parts = _parts;
     final n = _selected.length;
     const muted = TextStyle(fontSize: 12.5, color: AppColors.textSecondary);
 
@@ -372,71 +422,32 @@ class _DailyWageFormState extends State<_DailyWageForm> {
               ],
             ),
             const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: d.slipCount == 0
-                  ? const Text('No slips on this date. Enter the quintals weighed and paddy rate below.', style: muted)
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Weighed this day: ${d.buyingQuintals.toStringAsFixed(2)} qtl bought'
-                          '${d.avgBuyingRatePerKg > 0 ? ' @ avg ${AppFormat.rateKg(d.avgBuyingRatePerKg)}' : ''}'
-                          '${d.loadingKg > 0 ? ', ${d.loadingQuintals.toStringAsFixed(2)} qtl loaded' : ''}',
-                          style: muted,
-                        ),
-                        if (d.loadingKg > 0)
-                          CheckboxListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            value: _includeLoading,
-                            onChanged: (v) => setState(() {
-                              _includeLoading = v ?? false;
-                              _fillFromDay();
-                            }),
-                            title: const Text('Also count loading weighed', style: TextStyle(fontSize: 13)),
-                          ),
-                      ],
-                    ),
+            Text(
+              hasSlips
+                  ? 'Filled from this day\'s slips. You can change anything.'
+                  : 'No slips on this date. Fill only the lines you need.',
+              style: muted,
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _qtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Quintals', suffixText: 'qtl'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: _kgPerQtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Kg / qtl', suffixText: 'kg'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _rate,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Paddy rate', prefixText: '₹ ', suffixText: '/kg'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-              ],
+            if (_alreadySaved > 0)
+              Text(
+                '${AppFormat.currency(_alreadySaved)} wage is already saved for this date. This one is added to it.',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.negative, fontWeight: FontWeight.w600),
+              ),
+            const SizedBox(height: 10),
+            WagePartsEditor(
+              controller: widget.controller,
+              rows: _rows,
+              onChanged: () => setState(() => _touched = true),
+              onVariety: _setVariety,
+              onAdd: (type) => setState(() {
+                _touched = true;
+                _rows.add(_newRow(type));
+              }),
+              onRemove: (r) => setState(() {
+                _touched = true;
+                _rows.remove(r);
+                _removed.add(r);
+              }),
             ),
             const SizedBox(height: 12),
             Row(
@@ -474,23 +485,15 @@ class _DailyWageFormState extends State<_DailyWageForm> {
               decoration: BoxDecoration(color: AppColors.amberLight, borderRadius: BorderRadius.circular(12)),
               child: Column(
                 children: [
+                  for (final p in parts)
+                    Align(alignment: Alignment.centerLeft, child: Text(describeWagePart(p), style: muted)),
+                  if (parts.isNotEmpty) const Divider(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Flexible(
-                        child: Text(
-                          '${_quintals.toStringAsFixed(2)} qtl × ${_clean(_kg)} kg = ${(_quintals * _kg).toStringAsFixed(2)} kg paddy',
-                          style: muted,
-                        ),
+                      const Expanded(
+                        child: Text('Total Labour Wage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                       ),
-                      Text('× ${AppFormat.rateKg(_rateKg)}', style: muted),
-                    ],
-                  ),
-                  const Divider(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Total Labour Wage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                       Text(
                         AppFormat.currency(_total, decimals: true),
                         style: const TextStyle(
@@ -508,7 +511,7 @@ class _DailyWageFormState extends State<_DailyWageForm> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Each of $n labourers', style: muted),
+                          Expanded(child: Text('Each of $n labourers', style: muted)),
                           Text(AppFormat.currency(_total / n, decimals: true),
                               style: const TextStyle(fontWeight: FontWeight.w700, fontFeatures: tabularNums)),
                         ],

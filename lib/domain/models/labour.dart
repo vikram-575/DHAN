@@ -1,3 +1,5 @@
+import 'wage_part.dart';
+
 /// A labourer (or a labour gang/team entered under one name).
 class Labourer {
   const Labourer({
@@ -78,6 +80,7 @@ class LabourWage {
     required this.kgPerQuintal,
     required this.paddyRatePerKg,
     required this.amount,
+    this.parts = const [],
     this.notes = '',
     required this.createdAt,
   });
@@ -97,6 +100,9 @@ class LabourWage {
 
   /// Wage in rupees.
   final double amount;
+
+  /// How the whole gang's wage was made up; empty on wages saved before this existed.
+  final List<WagePart> parts;
   final String notes;
   final DateTime createdAt;
 
@@ -113,6 +119,38 @@ class LabourWage {
     return quintals * kgPerQuintal * paddyRatePerKg;
   }
 
+  /// One labourer's equal share of a wage made of [parts]. The paddy numbers are
+  /// averaged so that quintals x kg x rate still gives the paddy share.
+  factory LabourWage.share({
+    required List<WagePart> parts,
+    required int among,
+    required int labourerId,
+    required DateTime date,
+    required DateTime createdAt,
+    String notes = '',
+  }) {
+    var qtl = 0.0, kg = 0.0, paddy = 0.0, total = 0.0;
+    for (final p in parts) {
+      total += p.amount;
+      if (p.type != WagePartType.paddy) continue;
+      qtl += p.quantity;
+      kg += p.quantity * p.kgPerQuintal;
+      paddy += p.amount;
+    }
+    return LabourWage(
+      id: 0,
+      labourerId: labourerId,
+      date: date,
+      quintals: qtl / among,
+      kgPerQuintal: qtl > 0 ? kg / qtl : 0,
+      paddyRatePerKg: kg > 0 ? paddy / kg : 0,
+      amount: total / among,
+      parts: parts,
+      notes: notes,
+      createdAt: createdAt,
+    );
+  }
+
   LabourWage copyWith({int? id}) => LabourWage(
     id: id ?? this.id,
     labourerId: labourerId,
@@ -121,6 +159,7 @@ class LabourWage {
     kgPerQuintal: kgPerQuintal,
     paddyRatePerKg: paddyRatePerKg,
     amount: amount,
+    parts: parts,
     notes: notes,
     createdAt: createdAt,
   );
@@ -133,6 +172,7 @@ class LabourWage {
     'kg_per_quintal': kgPerQuintal,
     'paddy_rate_per_kg': paddyRatePerKg,
     'amount': amount,
+    'details': WagePart.encode(parts),
     'notes': notes.trim(),
     'created_at': createdAt.toIso8601String(),
   };
@@ -145,6 +185,7 @@ class LabourWage {
     kgPerQuintal: (map['kg_per_quintal'] as num?)?.toDouble() ?? 0.0,
     paddyRatePerKg: (map['paddy_rate_per_kg'] as num?)?.toDouble() ?? 0.0,
     amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
+    parts: WagePart.decode(map['details']),
     notes: (map['notes'] as String?) ?? '',
     createdAt: DateTime.tryParse((map['created_at'] as String?) ?? '') ?? DateTime.now(),
   );

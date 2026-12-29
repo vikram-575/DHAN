@@ -11,6 +11,7 @@ import '../app_controller.dart';
 import '../records/buying_form_sheet.dart';
 import '../records/loading_form_sheet.dart';
 import '../records/transaction_detail_sheet.dart';
+import 'delete_party_dialog.dart';
 import 'party_dialogs.dart';
 
 class PartyDetailView extends StatelessWidget {
@@ -71,31 +72,17 @@ class PartyDetailView extends StatelessWidget {
                   if (action == 'edit') {
                     await showPartyFormDialog(context, controller, existing: party);
                   } else if (action == 'delete') {
-                    final ok = await showConfirmDialog(
-                      context,
-                      title: 'Delete ${party.name}?',
-                      message: 'Only parties with no buying, loading, or payment records can be deleted.',
-                      confirmLabel: 'Delete',
-                      destructive: true,
-                    );
-                    if (ok && context.mounted) {
-                      final deleted = await controller.deleteParty(party.id);
-                      if (deleted && context.mounted) {
-                        Navigator.pop(context);
-                        showAppSnackBar(context, '${party.name} deleted.');
-                      } else if (context.mounted) {
-                        showAppSnackBar(
-                          context,
-                          'Cannot delete: records exist for ${party.name}.',
-                          isError: true,
-                        );
-                      }
-                    }
+                    final deleted = await deletePartyWithConfirm(context, controller, party);
+                    if (deleted && context.mounted) Navigator.pop(context);
                   }
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('Edit Party')),
-                  PopupMenuItem(value: 'delete', child: Text('Delete Party')),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'edit', child: Text('Edit Party')),
+                  PopupMenuItem(
+                    value: 'delete',
+                    enabled: !summary.hasRecords,
+                    child: Text(summary.hasRecords ? 'Cannot delete: has records' : 'Delete Party'),
+                  ),
                 ],
               ),
             ],

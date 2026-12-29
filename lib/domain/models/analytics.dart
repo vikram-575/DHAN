@@ -97,6 +97,10 @@ class PartySummary {
   double get netBalance =>
       party.openingBalance + loadingTotal - totalReceivedIn - buyingTotal + totalPaidOut;
 
+  /// Slips, payments or an old balance: such a party must not be deleted.
+  bool get hasRecords =>
+      transactionCount > 0 || totalPaidOut != 0 || totalReceivedIn != 0 || party.openingBalance != 0;
+
   double get totalTradedKg => buyingKg + loadingKg;
   int get totalTradedBags => buyingBags + loadingBags;
 }
